@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Łap kwadrat</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; overflow: hidden; background: #111; color: #fff;
+    font-family: system-ui, sans-serif; touch-action: none; user-select: none; }
+  #hud { position: fixed; top: 12px; left: 0; right: 0; text-align: center;
+    font-size: 20px; font-weight: 700; pointer-events: none; z-index: 2; }
+  #target { position: absolute; width: 70px; height: 70px; background: #22d3ee;
+    border-radius: 14px; display: none; box-shadow: 0 0 20px #22d3ee; }
+  #start { position: fixed; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 16px; background: #111; z-index: 3; }
+  button { padding: 14px 28px; font-size: 18px; font-weight: 700; border: none;
+    border-radius: 12px; background: #22c55e; color: #000; }
+</style>
+</head>
+<body>
+<div id="hud">Wynik: 0 | Rekord: 0</div>
+<div id="target"></div>
+<div id="start">
+  <h1>Łap kwadrat!</h1>
+  <p>Dotykaj pojawiający się kwadrat jak najszybciej.</p>
+  <button id="btn">Start</button>
+</div>
+
+<script>
+const target = document.getElementById('target');
+const hud = document.getElementById('hud');
+const startScreen = document.getElementById('start');
+const btn = document.getElementById('btn');
+
+let score = 0;
+let best = Number(localStorage.getItem('lapBest') || 0);
+let timeout = null;
+
+function updateHud() {
+  hud.textContent = `Wynik: ${score} | Rekord: ${best}`;
+}
+
+function moveTarget() {
+  const pad = 20;
+  const x = pad + Math.random() * (window.innerWidth - 70 - pad * 2);
+  const y = 70 + Math.random() * (window.innerHeight - 70 - 70 - pad * 2);
+  target.style.left = x + 'px';
+  target.style.top = y + 'px';
+  target.style.display = 'block';
+}
+
+function nextRound() {
+  clearTimeout(timeout);
+  moveTarget();
+  const time = Math.max(450, 1400 - score * 40);
+  timeout = setTimeout(() => {
+    score = Math.max(0, score - 1);
+    updateHud();
+    nextRound();
+  }, time);
+}
+
+target.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  score++;
+  if (score > best) {
+    best = score;
+    localStorage.setItem('lapBest', best);
+  }
+  updateHud();
+  nextRound();
+});
+
+btn.addEventListener('click', () => {
+  score = 0;
+  updateHud();
+  startScreen.style.display = 'none';
+  nextRound();
+});
+
+updateHud();
+</script>
+</body>
+</html>
