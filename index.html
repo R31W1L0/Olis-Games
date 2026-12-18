@@ -582,4 +582,142 @@ function updateCombat(dt){
   for(const tg of targets){
    if(tg.hp<=0)continue;const tt=SHIP_TYPES[tg.type];const hitR=tt.isFighter?16:Math.max(18,(tt.len||60)*.12);
    if(Math.hypot(tg.x-p.x,tg.y-p.y)<hitR){
-    let dmg=p.dmg;if(tg.shield>0
+    let dmg=p.dmg;if(tg.shield>0){const ab=Math.min(tg.shield,dmg*.6);tg.shield-=ab;dmg-=ab;}tg.hp-=dmg;
+    combat.particles.push({x:p.x,y:p.y,vx:(Math.random()-.5)*80,vy:(Math.random()-.5)*80,life:.35,color:p.color});
+    combat.projectiles.splice(i,1);break;
+   }
+  }
+ }
+ for(let i=combat.particles.length-1;i>=0;i--){const pt=combat.particles[i];pt.x+=pt.vx*dt;pt.y+=pt.vy*dt;pt.life-=dt;if(pt.life<=0)combat.particles.splice(i,1);}
+}
+function drawCombat(t){
+ ctx.fillStyle='#03050c';ctx.fillRect(0,0,W,H);
+ if(!combat)return;
+ for(const st of starsBg){const x=((st.x+3000)%6000)/6000*W,y=((st.y+3000)%6000)/6000*H;ctx.fillStyle=st.c;ctx.globalAlpha=.35;ctx.fillRect(x,y,st.s,st.s);}ctx.globalAlpha=1;
+ const cScale=Math.min(W/820,H/620),cx=W/2,cy=H/2;
+ ctx.strokeStyle='rgba(56,189,248,.08)';ctx.lineWidth=1;
+ for(let gx=-450;gx<=450;gx+=150){ctx.beginPath();ctx.moveTo(cx+gx*cScale,cy-240*cScale);ctx.lineTo(cx+gx*cScale,cy+240*cScale);ctx.stroke();}
+ for(const p of combat.projectiles){ctx.strokeStyle=p.color;ctx.lineWidth=2.5;ctx.beginPath();ctx.moveTo(cx+p.x*cScale,cy+p.y*cScale);ctx.lineTo(cx+(p.x-p.vx*.025)*cScale,cy+(p.y-p.vy*.025)*cScale);ctx.stroke();}
+ for(const pt of combat.particles){ctx.fillStyle=pt.color;ctx.globalAlpha=Math.max(0,pt.life*2.5);ctx.beginPath();ctx.arc(cx+pt.x*cScale,cy+pt.y*cScale,3,0,Math.PI*2);ctx.fill();}ctx.globalAlpha=1;
+ const all=combat.player.concat(combat.enemy,combat.fighters);
+ for(const s of all){
+  if(s.hp<=0)continue;const ty=SHIP_TYPES[s.type];if(!ty)continue;
+  const px=cx+s.x*cScale,py=cy+s.y*cScale;
+  const sc=(ty.scale||1)*.9*Math.max(.7,Math.min(1.3,W/650));
+  if(s.side==='enemy'&&combat.focus===s.uid){ctx.strokeStyle='#ef4444';ctx.lineWidth=2;ctx.beginPath();ctx.arc(px,py,Math.max(26,(ty.len||40)*sc*.55),0,Math.PI*2);ctx.stroke();}
+  drawShip(ctx,s,px,py,s.angle,sc,t,{showShield:true});
+  const bw=Math.max(26,(ty.len||40)*sc*.7),by=py-(ty.wid||30)*sc*.62;
+  ctx.fillStyle='#1e293b';ctx.fillRect(px-bw/2,by,bw,3);ctx.fillStyle=s.side==='player'?'#22c55e':'#ef4444';ctx.fillRect(px-bw/2,by,bw*(s.hp/s.maxHp),3);
+ }
+ ctx.fillStyle='#e2e8f0';ctx.font='bold 12px sans-serif';ctx.textAlign='center';
+ const pAlive=combat.player.filter(s=>s.hp>0).length,eAlive=combat.enemy.filter(s=>s.hp>0).length;
+ ctx.fillText(`Twoje statki: ${pAlive} vs Wróg: ${eAlive}`,W/2,82);
+ ctx.fillStyle='#94a3b8';ctx.font='11px sans-serif';ctx.fillText('Dotknij statek wroga, aby skupić na nim ogień',W/2,100);
+}
+
+/* ===== INTERAKCJA ===== */
+function handleTap(x,y){
+ if(view==='map'){
+  for(const it of state.intel){const s=worldToScreen(it.x,it.y);if(Math.hypot(s.x-x,s.y-y)<30){selectIntel(it);return;}}
+  let best=null,bestD=34;
+  for(const p of galaxy){const s=worldToScreen(p.x,p.y);const d=Math.hypot(s.x-x,s.y-y);if(d<bestD){bestD=d;best=p;}}
+  if(best){selectedPlanet=best;openPlanetInfo(best);}
+ }else if(view==='fleet'){
+  const f=getActiveFleet();if(!f)return;let ox=80-fleetScrollX;
+  for(let i=0;i<f.ships.length;i++){
+   const sh=f.ships[i],ty=SHIP_TYPES[sh.type],sc=(ty.scale||1)*1.45,sp=Math.max(140,(ty.len||60)*sc*1.6),cx=ox+sp*.5,cy=H*.46+(i%2)*55;
+   if(Math.hypot(cx-x,cy-y)<Math.max(46,(ty.len||60)*sc*.6)){fleetSelectedUid=sh.uid;openFleetShipInfo(sh);return;}
+   ox+=sp;
+  }
+ }else if(view==='combat'&&combat){
+  const cScale=Math.min(W/820,H/620),cx=W/2,cy=H/2;
+  for(const s of combat.enemy){if(s.hp<=0)continue;const px=cx+s.x*cScale,py=cy+s.y*cScale;if(Math.hypot(px-x,py-y)<44){combat.focus=s.uid;showToast('Cel: '+SHIP_TYPES[s.type].name);return;}}
+ }
+}
+canvas.addEventListener('pointerdown',e=>{
+ pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ if(pointers.size===1){
+  drag={x:e.clientX,y:e.clientY,startX:e.clientX,startY:e.clientY,moved:false,view:view,scrollStart:fleetScrollX};
+ }else if(pointers.size===2&&view==='map'){
+  const a=[...pointers.values()];pinchDist=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);
+  if(drag)drag.moved=true;
+ }
+});
+canvas.addEventListener('pointermove',e=>{
+ if(!pointers.has(e.pointerId))return;
+ pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ if(pointers.size===2&&view==='map'){
+  const a=[...pointers.values()],d=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);
+  if(pinchDist>0){cam.zoom=Math.max(.08,Math.min(3,cam.zoom*(d/pinchDist)));}
+  pinchDist=d;return;
+ }
+ if(!drag)return;
+ if(Math.hypot(e.clientX-drag.startX,e.clientY-drag.startY)>8)drag.moved=true;
+ if(view==='map'){
+  const dx=e.clientX-drag.x,dy=e.clientY-drag.y;cam.x-=dx/cam.zoom;cam.y-=dy/cam.zoom;drag.x=e.clientX;drag.y=e.clientY;
+ }else if(view==='fleet'){
+  fleetScrollX=Math.min(fleetMaxScroll,Math.max(0,drag.scrollStart-(e.clientX-drag.startX)));
+ }
+});
+canvas.addEventListener('pointerup',e=>{
+ pointers.delete(e.pointerId);if(pointers.size<2)pinchDist=0;
+ if(!drag)return;
+ const d=drag;drag=null;
+ if(!d.moved)handleTap(e.clientX,e.clientY);
+});
+canvas.addEventListener('pointercancel',e=>{pointers.delete(e.pointerId);pinchDist=0;drag=null;});
+
+/* ===== PĘTLA ===== */
+function updateFactories(dt){
+ const ov=state.overrides[0];if(!ov||!ov.factories)return;const f=ov.factories;
+ state.credits+=f.credits*2*dt;state.materials+=f.materials*1.5*dt;state.crew+=f.crew*dt;
+ for(const k in state.overrides){const pid=Number(k);if(pid===0)continue;const o=state.overrides[k];if(o.owner==='player'&&o.factories){state.credits+=o.factories.credits*1.5*dt;state.materials+=o.factories.materials*1.1*dt;state.crew+=o.factories.crew*.8*dt;}}
+}
+function render(){
+ if(!state)return;
+ if(view==='map')drawMap(timeSec);
+ else if(view==='fleet')drawFleetView(timeSec);
+ else if(view==='planet')drawPlanetView(timeSec);
+ else if(view==='combat')drawCombat(timeSec);
+}
+function loop(now){
+ requestAnimationFrame(loop);
+ const dt=Math.min(.05,(now-lastTime)/1000);lastTime=now;
+ if(!state)return;
+ try{
+  timeSec+=dt;state.time+=dt;
+  updateFactories(dt);
+  updateTravel(dt);
+  if(!travel&&!combat){intelTimer-=dt;if(intelTimer<=0){intelTimer=20+Math.random()*20;if(state.intel.length<6)spawnIntel();}}
+  if(combat)updateCombat(dt);
+  render();
+  uiTimer-=dt;if(uiTimer<=0){uiTimer=.25;updateTopbar(false);}
+  saveTimer-=dt;if(saveTimer<=0){saveTimer=4;saveGame();}
+ }catch(e){console.error(e);}
+}
+
+/* ===== PRZYCISKI ===== */
+function openPlanetOrInfoFromFleet(){
+ const f=getActiveFleet();if(!f)return;
+ const p=galaxy[f.posPlanet]||galaxy[0];
+ if(p.owner==='player'||getOv(p).owner==='player')enterPlanetView(p.id);else openPlanetInfo(p);
+}
+document.getElementById('btnFleet').onclick=()=>{if(combat){showToast('Najpierw zakończ walkę!');return;}view='fleet';fleetScrollX=0;fleetSelectedUid=null;closeAllPanels();};
+document.getElementById('btnMap').onclick=()=>{
+ if(combat){showToast('Najpierw zakończ walkę!');return;}
+ view='map';closeAllPanels();
+ if(!mapVisited){cam={x:0,y:0,zoom:.22};mapVisited=true;}
+ document.getElementById('mapDot').style.display=state.intel.length?'block':'none';
+};
+document.getElementById('btnPlanet').onclick=()=>{if(combat){showToast('Najpierw zakończ walkę!');return;}openPlanetOrInfoFromFleet();};
+document.getElementById('btnRetreat').onclick=()=>{if(combat)retreatCombat();};
+document.getElementById('btnFighters').onclick=()=>{if(combat)launchFighters();};
+
+/* ===== START ===== */
+if(!loadGame())initNewGame();
+else{view='fleet';updateTopbar(true);}
+requestAnimationFrame(loop);
+window.addEventListener('beforeunload',saveGame);
+</script>
+</body>
+</html>
