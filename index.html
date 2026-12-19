@@ -314,10 +314,7 @@ function getDesign(type){
    addHull([[.4,0],[.1,.35],[-.5,.45],[-.8,.35]],2);
    if(vIdx%2===0)symRect(-.4,.75,.2,.92,1);
    D.tailW=.58;
-   if(vIdx%3===0)D.bridges.push({u:-.25,v:.35,w:.14,h:.24,type:'tower'});D.bridges.push({u:-.25,v:-.35,w:.14,h:.24,type:'tower'});
-   else if(vIdx%3===1)D.bridges.push({u:-.3,v:0,w:.22,h:.34,type:'citadel'});
-   else D.bridges.push({u:-.5,v:0,w:.18,h:.3,type:'tower'});
-   if(vIdx%3!==1){D.bridges.push({u:-.25,v:.35,w:.14,h:.24,type:'tower'});D.bridges.push({u:-.25,v:-.35,w:.14,h:.24,type:'tower'});}
+   
    symGun(.45,.35,2);symGun(.1,.5,2);symGun(-.25,.55,3);symGun(-.6,.55,3);gunSlot(.2,0,4);gunSlot(-.3,0,4);
   }else{ // Spindle
    addHull([[1,.08],[.55,.28],[.25,.65],[-.15,.75],[-.45,.35],[-.7,.28]],0);
@@ -328,6 +325,9 @@ function getDesign(type){
    D.tailW=.55;
    D.bridges.push({u:-.05,v:0,w:.2,h:.34,type:'dome'});
    if(vIdx%2===1)D.bridges.push({u:.35,v:0,w:.14,h:.22,type:'tower'});
+    if(vIdx%3===0){D.bridges.push({u:-.25,v:.35,w:.14,h:.24,type:'tower'});D.bridges.push({u:-.25,v:-.35,w:.14,h:.24,type:'tower'});}
+else if(vIdx%3===1)D.bridges.push({u:-.3,v:0,w:.22,h:.34,type:'citadel'});
+else D.bridges.push({u:-.5,v:0,w:.18,h:.3,type:'tower'});
    symGun(.35,.48,2);symGun(.05,.55,3);symGun(-.25,.5,2);symGun(-.65,.52,2);gunSlot(-.4,0,3);
    D.engines=[{u:-.92,v:.55,w:.11,h:.16},{u:-.92,v:-.55,w:.11,h:.16},{u:-.92,v:.38,w:.09,h:.13},{u:-.92,v:-.38,w:.09,h:.13}];
   }
