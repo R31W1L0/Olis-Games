@@ -1173,192 +1173,6 @@ function updateTravel(dt){
 }
 
 /* ===== WALKA ===== */
-function spawnUnit(parent,typeId,side){
- const t=SHIP_TYPES[typeId];if(!t||!combat)return null;if(combat.fighters.length>44)return null;
- const f=makeShip(typeId);if(!f)return null;
- const des=t.design||getDesign(t);
- f.side=side;f.x=parent.x+(Math.random()-.5)*40;f.y=parent.y+(Math.random()-.5)*40;f.angle=parent.angle;f.parentUid=parent.uid;f.isFighterUnit=true;f.orderTarget=null;f.moveTo=null;f.vx=0;f.vy=0;f.wasRetreating=false;f.escaped=false;
- f.gunAngles=Array(des.guns.length).fill(f.angle);f.gunCds=Array(des.guns.length).fill(Math.random()*.8);f.gunRecoil=Array(des.guns.length).fill(0);
- combat.fighters.push(f);return f;
-}
-function startCombat(fleetIds,enemyTypes,planet,fromIntel,baseId){
- const fleets=state.fleets.filter(f=>fleetIds.includes(f.id)&&f.ships.length);
- if(!fleets.length){showToast('Brak floty do walki!');return;}
- const player=[],nF=fleets.length;
- fleets.forEach((f,fi)=>{
-  f.ships.forEach((s,i)=>{
-   const ty=SHIP_TYPES[s.type];if(!ty)return;const des=ty.design||getDesign(ty);
-   let px=-240+(s.fx||0)*.28,py=(s.fy||0)*.28+(fi-(nF-1)/2)*120;
-   px=clamp(px,-360,-60);py=clamp(py,-190,190);
-   player.push({uid:s.uid,type:s.type,name:s.name,hp:s.hp,maxHp:s.maxHp,shield:s.shield,maxShield:s.maxShield,x:px,y:py,angle:0,vx:0,vy:0,wasRetreating:false,
-    gunAngles:Array(des.guns.length).fill(0),gunCds:Array(des.guns.length).fill(Math.random()*.8),gunRecoil:Array(des.guns.length).fill(0),
-    cooldown:Math.random()*.5,hangarFighters:s.hangarFighters||0,hangarBombers:s.hangarBombers||0,side:'player',fleetId:f.id,orderTarget:null,moveTo:null,captured:!!s.captured,escaped:false});
-  });
- });
- const enemy=enemyTypes.map((tyId,i)=>{
-  const ty=SHIP_TYPES[tyId];if(!ty)return null;const s=makeShip(tyId);if(!s)return null;const des=ty.design||getDesign(ty);
-  s.side='enemy';let ex=120+(i%3)*55,ey=-110+Math.floor(i/3)*70+(Math.random()-.5)*10;
-  if(ty.isBase){ex=280;ey=0;}
-  s.x=clamp(ex,60,360);s.y=clamp(ey,-190,190);s.angle=Math.PI;
-  s.gunAngles=Array(des.guns.length).fill(Math.PI);s.gunCds=Array(des.guns.length).fill(Math.random()*.8);s.gunRecoil=Array(des.guns.length).fill(0);
-  s.orderTarget=null;s.moveTo=null;
-  if(ty.carrier){s.hangarFighters=8;s.hangarBombers=4;}
-  return s;
- }).filter(Boolean);
- combat={fleetIds:fleets.map(f=>f.id),planet,fromIntel:!!fromIntel,baseId:baseId||null,player,enemy,fighters:[],projectiles:[],particles:[],focus:null,selected:null,offered:false,declined:false,paused:false,enemyFlee:null,initialEnemyHp:Math.max(1,enemy.reduce((a,s)=>a+s.hp+(s.shield||0),0)),t:0,carrierTimer:6};
- enemy.forEach(e=>{const ty=SHIP_TYPES[e.type];if(ty.carrier){for(let k=0;k<4;k++)spawnUnit(e,k%2?EN_B:EN_F,'enemy');}});
- view='combat';closeAllPanels();document.getElementById('combatHud').style.display='flex';showToast('Walka rozpoczęta!');
-}
-function startBaseCombat(fleetIds,baseId){
- const b=bases[baseId];if(!b||state.basesDestroyed[b.id])return;
- const types=buildBaseGarrison(b);startCombat(fleetIds,types,null,true,baseId);
-}
-function launchUnit(typeId,field,isBomber){
- if(!combat)return;let launched=0;
- for(const s of combat.player){if(s.hp<=0)continue;const t=SHIP_TYPES[s.type];if(!t||!t.hangar)continue;while((s[field]||0)>0&&launched<12){s[field]--;spawnUnit(s,typeId,'player');launched++;}}
- if(launched>0)showToast('Wysłano '+launched+' '+(isBomber?'bombowców':'myśliwców')+'!');else showToast(isBomber?'Brak bombowców w garażach!':'Brak myśliwców w garażach!');
-}
-function launchFighters(){launchUnit(OWN_F,'hangarFighters',false);}
-function launchBombers(){launchUnit(OWN_B,'hangarBombers',true);}
-function retreatCombat(){if(combat)finishCombat('retreat');}
-function finishCombat(outcome,captured){
- if(!combat)return;const c=combat;combat=null;document.getElementById('combatHud').style.display='none';
- const partFleets=state.fleets.filter(f=>c.fleetIds.includes(f.id));
- partFleets.forEach(f=>{const surv={};c.player.filter(s=>s.hp>0&&s.fleetId===f.id).forEach(s=>surv[s.uid]=s);f.ships=f.ships.filter(o=>surv[o.uid]).map(o=>{const s=surv[o.uid];o.hp=Math.max(1,Math.round(s.hp));o.shield=Math.max(0,Math.round(s.shield));o.hangarFighters=s.hangarFighters||0;o.hangarBombers=s.hangarBombers||0;return o;});});
- if(outcome==='victory'){
-  const rc=400+Math.floor(c.initialEnemyHp*.04),rm=120+Math.floor(c.initialEnemyHp*.016),rr=15+Math.floor(c.initialEnemyHp*.002);
-  state.credits+=rc;state.materials+=rm;state.crew+=rr;state.kills+=c.enemy.length;
-  if(c.planet){const ov=getOv(c.planet);ov.discovered=true;if(!c.fromIntel&&c.planet.owner==='enemy')ov.cleared=true;}
-  if(captured&&captured.length){const tf=partFleets.find(f=>f.ships.length)||state.fleets.find(f=>f.ships.length);if(tf)captured.forEach(tyId=>{const ty=SHIP_TYPES[tyId];if(!ty)return;const ns=makeShip(tyId);ns.name='Przejęty '+ty.name;ns.hp=Math.max(20,Math.floor(ty.hp*.5));ns.maxHp=ty.hp;ns.shield=0;ns.maxShield=ty.shield||0;ns.captured=true;addShipToFleet(tf,ns);state.captured++;});}
-  let msg='Zwycięstwo! +'+rc+'💰 +'+rm+'⛏️ +'+rr+'👥';
-  if(c.baseId!=null){const b=bases[c.baseId];if(b&&!state.basesDestroyed[b.id]){state.basesDestroyed[b.id]=true;const mult=b.size+1,bc=3000*mult,bm=1500*mult,br=200*mult;state.credits+=bc;state.materials+=bm;state.crew+=br;state.intel=state.intel.filter(i=>!(i.kind==='base'&&i.baseId===b.id));msg='Baza '+b.name+' zniszczona! +'+bc+'💰 +'+bm+'⛏️ +'+br+'👥';}}
-  showToast(msg);
- }else if(outcome==='escaped'){
-  const deadEnemies=c.enemy.filter(e=>e.hp<=0&&!e.escaped);
-  const lootHp=deadEnemies.reduce((a,e)=>a+(SHIP_TYPES[e.type]?SHIP_TYPES[e.type].hp:0),0);
-  const rc=Math.floor(200+lootHp*.04),rm=Math.floor(60+lootHp*.015),rr=Math.floor(lootHp*.0015);
-  state.credits+=rc;state.materials+=rm;state.crew+=rr;state.kills+=deadEnemies.length;
-  if(c.planet){const ov=getOv(c.planet);ov.discovered=true;if(!c.fromIntel&&c.planet.owner==='enemy')ov.cleared=true;}
-  const escapedCount=c.enemy.filter(e=>e.escaped).length;
-  showToast('Wróg uciekł! Zniszczono '+deadEnemies.length+', uciekło '+escapedCount+'. +'+rc+'💰 +'+rm+'⛏️');
- }else if(outcome==='retreat'){showToast('Flota wycofana z pola walki.');}
- state.fleets=state.fleets.filter(f=>f.ships.length>0);
- if(!state.fleets.length){view='fleet';updateTopbar(true);showModal('Koniec Rebelii','Cała twoja flota została zniszczona. Hegemonia Kethar zaprowadziła porządek w galaktyce... na razie.',[{label:'Nowa rebelia',cls:'primary',fn:()=>{localStorage.removeItem(SAVE_KEY);initNewGame();}}]);return;}
- if(!state.fleets.find(f=>f.id===state.activeFleetId))state.activeFleetId=state.fleets[0].id;
- view='fleet';closeAllPanels();updateTopbar(true);saveGame();
-}
-function updateCombat(dt){
- if(!combat||combat.paused)return;const c=combat;c.t+=dt;
- const pMain=c.player.filter(s=>s.hp>0),eMain=c.enemy.filter(s=>s.hp>0&&!s.escaped);
- const pF=c.fighters.filter(s=>s.side==='player'&&s.hp>0),eF=c.fighters.filter(s=>s.side==='enemy'&&s.hp>0);
- if(eMain.length===0&&eF.length===0){const anyEsc=c.enemy.some(e=>e.escaped);finishCombat(anyEsc?'escaped':'victory');return;}
- if(pMain.length===0&&pF.length===0){finishCombat('defeat');return;}
- /* Kapitulacja / ucieczka / walka do końca */
- if(!c.enemyFlee&&!c.offered&&!c.declined&&eMain.length>0&&pMain.length>0){
-  const ePow=eMain.reduce((a,s)=>a+s.hp+(s.shield||0),0),pPow=pMain.concat(pF).reduce((a,s)=>a+s.hp+(s.shield||0),0);
-  if(ePow<c.initialEnemyHp*.28&&pPow>ePow*1.5&&eMain.length<=10){
-   c.offered=true;const roll=Math.random();
-   if(roll<.30){c.paused=true;const captured=eMain.map(s=>s.type);showModal('Wróg proponuje kapitulację!','Dowódca Hegemoni widzi, że przegrał. Możesz przejąć '+captured.length+' statków wroga albo walczyć dalej.',[{label:'Przyjmij kapitulację',cls:'success',fn:()=>{c.paused=false;finishCombat('victory',captured);}},{label:'Odrzuć — walcz do końca',cls:'danger',fn:()=>{c.declined=true;c.paused=false;}}]);return;}
-   else if(roll<.65){const px=pMain.reduce((a,s)=>a+s.x,0)/pMain.length,py=pMain.reduce((a,s)=>a+s.y,0)/pMain.length,ex=eMain.reduce((a,s)=>a+s.x,0)/eMain.length,ey=eMain.reduce((a,s)=>a+s.y,0)/eMain.length;const fleeAngle=Math.atan2(ey-py,ex-px);c.enemyFlee={phase:'turn',timer:0,chargeTimer:15,angle:fleeAngle};showToast('Wróg próbuje uciec! Zatrzymaj ich!');}
-   else{c.declined=true;showToast('Wróg walczy do końca!');}
-  }
- }
- if(c.enemyFlee){
-  const ef=c.enemyFlee;ef.timer+=dt;
-  if(ef.phase==='turn'){
-   const live=c.enemy.filter(s=>s.hp>0&&!s.escaped);let allTurned=live.length>0;
-   for(const s of live){const ty=SHIP_TYPES[s.type];if(!ty||ty.isBase)continue;let da=ef.angle-s.angle;while(da>Math.PI)da-=Math.PI*2;while(da<-Math.PI)da+=Math.PI*2;if(Math.abs(da)>.2){allTurned=false;break;}}
-   if((allTurned&&ef.timer>=2)||ef.timer>=7){ef.phase='charge';ef.timer=0;showToast('Wróg aktywował hipernapęd! 15s!');}
-  }else if(ef.phase==='charge'&&ef.timer>=ef.chargeTimer){
-   let anyEsc=false;for(const s of c.enemy){if(s.hp>0&&!s.escaped&&!SHIP_TYPES[s.type].isBase){s.escaped=true;s.hp=0;anyEsc=true;}}
-   const remaining=c.enemy.filter(s=>s.hp>0&&!s.escaped);
-   if(remaining.length===0){finishCombat(anyEsc?'escaped':'victory');return;}else{c.enemyFlee=null;c.declined=true;showToast('Wrogie okręty uciekły! Bazy pozostały.');}
-  }
- }
- c.carrierTimer-=dt;
- if(c.carrierTimer<=0){c.carrierTimer=9;const carriers=c.enemy.filter(e=>e.hp>0&&!e.escaped&&SHIP_TYPES[e.type]&&SHIP_TYPES[e.type].carrier);if(carriers.length){const c0=carriers[Math.floor(Math.random()*carriers.length)];for(let k=0;k<2;k++)spawnUnit(c0,k%2?EN_B:EN_F,'enemy');}}
- const all=c.player.concat(c.enemy,c.fighters);
- /* Ruch i walka */
- for(const s of all){
-  if(s.hp<=0||s.escaped)continue;const ty=SHIP_TYPES[s.type];if(!ty)continue;const des=ty.design||getDesign(ty);
-  const enemies=s.side==='player'?c.enemy.filter(e=>e.hp>0&&!e.escaped).concat(c.fighters.filter(f=>f.side==='enemy'&&f.hp>0)):c.player.filter(p=>p.hp>0).concat(c.fighters.filter(f=>f.side==='player'&&f.hp>0));
-  if(!enemies.length){s.vx=0;s.vy=0;continue;}
-  let target=null;
-  if(s.side==='player'&&s.orderTarget){target=enemies.find(e=>e.uid===s.orderTarget)||null;if(!target)s.orderTarget=null;}
-  if(!target&&s.side==='player'&&c.focus)target=enemies.find(e=>e.uid===c.focus)||null;
-  if(!target){let best=Infinity;for(const e of enemies){const d=Math.hypot(e.x-s.x,e.y-s.y);if(d<best){best=d;target=e;}}}
-  if(!target){s.vx=0;s.vy=0;continue;}
-  const dx=target.x-s.x,dy=target.y-s.y,dist=Math.hypot(dx,dy)||1,aim=Math.atan2(dy,dx);
-  /* ruch statku */
-  let moveAngle=aim,moveSpeed=0;
-  if(s.side==='enemy'&&c.enemyFlee){const ef=c.enemyFlee;moveAngle=ef.angle;moveSpeed=ef.phase==='charge'?1.5:.12;}
-  else if(s.side==='player'&&s.moveTo){const mx=s.moveTo.x-s.x,my=s.moveTo.y-s.y,md=Math.hypot(mx,my);if(md<25){s.moveTo=null;}else{moveAngle=Math.atan2(my,mx);moveSpeed=.85;}}
-  if(moveSpeed===0&&!(s.side==='enemy'&&c.enemyFlee)&&!ty.isBase){
-   const minKeep=unitRadius(s)+unitRadius(target)+28;
-   const ideal=Math.max((ty.range||200)*.45,minKeep);
-   if(s.wasRetreating){if(dist>ideal*.85)s.wasRetreating=false;else{moveSpeed=.55;moveAngle=aim+Math.PI;}}
-   else{if(dist<ideal*.62){s.wasRetreating=true;moveSpeed=.55;moveAngle=aim+Math.PI;}else if(dist>ideal*1.08){moveSpeed=1;moveAngle=aim;}}
-  }
-  if(moveSpeed>0){
-   let steer=0;const lookAhead=90+(ty.len||30)*(ty.scale||1)*.3;
-   for(const o of all){if(o===s||o.hp<=0||o.escaped)continue;const odx=o.x-s.x,ody=o.y-s.y,od=Math.hypot(odx,ody);if(od>lookAhead||od<.1)continue;const oa=Math.atan2(ody,odx);let da=oa-moveAngle;while(da>Math.PI)da-=Math.PI*2;while(da<-Math.PI)da+=Math.PI*2;if(Math.abs(da)<.9){const prox=1-od/lookAhead;steer+=(da>0?-1:1)*prox*.9;}}
-   moveAngle+=steer;
-   if(!(s.side==='enemy'&&c.enemyFlee)){let da2=moveAngle-aim;while(da2>Math.PI)da2-=Math.PI*2;while(da2<-Math.PI)da2+=Math.PI*2;moveAngle=aim+clamp(da2,-1.2,1.2);}
-  }
-  if(ty.isBase){s.angle=Math.PI;}
-  else{let da=moveAngle-s.angle;while(da>Math.PI)da-=Math.PI*2;while(da<-Math.PI)da+=Math.PI*2;const tr=ty.isFighter?4.5:1.6;s.angle+=Math.sign(da)*Math.min(Math.abs(da),tr*dt);}
-  const spd=(ty.speed||100)*.34;
-  if(moveSpeed>0){s.vx=Math.cos(s.angle)*moveSpeed*spd;s.vy=Math.sin(s.angle)*moveSpeed*spd;s.x+=s.vx*dt;s.y+=s.vy*dt;}else{s.vx=0;s.vy=0;}
-  s.x=clamp(s.x,-380,380);s.y=clamp(s.y,-195,195);
-  /* Działa – każde osobno */
-  const fullPx=combatShipFullPx(ty),sc=fullPx/(ty.len||100);
-  const Lpx=(ty.len||100)*sc*0.5,WdPx=(ty.wid||40)*sc*0.5;
-  const Lu=Lpx/Math.max(.1,combatCS),Wdu=WdPx/Math.max(.1,combatCS);
-  const canFire=!(s.side==='enemy'&&c.enemyFlee);
-  for(let gi=0;gi<des.guns.length;gi++){
-   const g=des.guns[gi],st=GUN_STATS[g.size]||GUN_STATS.m;
-   const gx=s.x+Math.cos(s.angle)*g.u*Lu-Math.sin(s.angle)*g.v*Wdu;
-   const gy=s.y+Math.sin(s.angle)*g.u*Lu+Math.cos(s.angle)*g.v*Wdu;
-   /* wybór celu dla działa */
-   let gt=target;
-   if(g.size==='s'){
-    let bestF=null,bd=Infinity;const fr=(ty.range||200)*st.rangeMult*1.05;
-    for(const f of enemies){if(!(SHIP_TYPES[f.type]&&(SHIP_TYPES[f.type].isFighter||SHIP_TYPES[f.type].isBomber)))continue;const d=Math.hypot(f.x-gx,f.y-gy);if(d<bd&&d<fr){bd=d;bestF=f;}}
-    if(bestF)gt=bestF;
-   }
-   if(!gt)continue;
-   const gdx=gt.x-gx,gdy=gt.y-gy,gdist=Math.hypot(gdx,gdy)||1,gaim=Math.atan2(gdy,gdx);
-   /* obrót wieżyczki */
-   if(s.gunAngles&&s.gunAngles[gi]!==undefined){
-    let da=gaim-s.gunAngles[gi];while(da>Math.PI)da-=Math.PI*2;while(da<-Math.PI)da+=Math.PI*2;
-    s.gunAngles[gi]+=Math.sign(da)*Math.min(Math.abs(da),st.turn*dt);
-   }
-   if(s.gunCds&&s.gunCds[gi]!==undefined)s.gunCds[gi]-=dt;
-   if(s.gunRecoil&&s.gunRecoil[gi]>0)s.gunRecoil[gi]=Math.max(0,s.gunRecoil[gi]-dt*3.5);
-   const maxR=(ty.range||200)*st.rangeMult*.95;
-   if(canFire&&gdist<maxR&&s.gunCds&&s.gunCds[gi]<=0){
-    const aimErr=Math.abs((((s.gunAngles[gi]-gaim)+Math.PI*3)%(Math.PI*2))-Math.PI);
-    if(aimErr<.55){
-     const cdBase=(1/(ty.rate||1))*st.cdMult;
-     s.gunCds[gi]=cdBase*(.88+Math.random()*.24);
-     if(s.gunRecoil)s.gunRecoil[gi]=1;
-     const dmg=(ty.dmg||5)*des.dmgNorm*st.dmgMult;
-     const shots=g.barrels||1;
-     for(let b=0;b<shots;b++){
-      const spread=(Math.random()-.5)*.07+(b-(shots-1)/2)*.012;
-      const vx=Math.cos(gaim+spread)*540,vy=Math.sin(gaim+spread)*540;
-      c.projectiles.push({x:gx,y:gy,vx,vy,dmg:dmg/shots,side:s.side,life:1.15,color:s.side==='player'?'#38bdf8':'#fb923c',size:st.projSize});
-     }
-     c.particles.push({x:gx,y:gy,vx:0,vy:0,life:.15,color:s.side==='player'?'#bae6fd':'#fed7aa',size:st.projSize});
-    }
-   }
-  }
-  if(s.maxShield>0)s.shield=Math.min(s.maxShield,s.shield+s.maxShield*.012*dt);
- }
- /* Kolizje */
- for(let i=0;i<all.length;i++){
-  const a=all[i];if(a.hp<=0||a.escaped)continue;const ra=unitRadius(a);
-  for(let j=i+1;j<all.length;j++){
    const b=all[j];if(b.hp<=0||b.escaped)continue;const rb=unitRadius(b);
    const dx=b.x-a.x,dy=b.y-a.y;let d=Math.hypot(dx,dy);if(d<.001)d=.001;
    const minD=ra+rb;
@@ -1433,7 +1247,6 @@ function drawCombat(t){
  ctx.fillStyle='#94a3b8';ctx.font='11px sans-serif';
  ctx.fillText('Tap statek = wybór • Tap wróg = atak • Tap puste = ruch',W/2,100);
 }
-
 /* ===== INTERAKCJA ===== */
 function handleMapTap(x,y){
  for(let i=0;i<state.fleets.length;i++){
@@ -1448,20 +1261,20 @@ function handleMapTap(x,y){
  if(best){selectedPlanet=best;openPlanetInfo(best);}
 }
 function handleCombatTap(x,y){
- if(!combat)return;const c=combat,cs=combatCS,cx=W/2,cy=H/2;
+ if(!combat)return;const c=combat;const w=combatS2W(c,x,y);
  for(const s of c.player){
   if(s.hp<=0)continue;const ty=SHIP_TYPES[s.type];if(!ty)continue;
-  const px=cx+s.x*cs,py=cy+s.y*cs,rr=Math.max(24,combatShipFullPx(ty)*.55);
-  if(Math.hypot(px-x,py-y)<rr){c.selected=s.uid;showToast('Wybrano: '+s.name+' — tap wróg = atak, tap puste = ruch');return;}
+  const rad=Math.max(unitRadius(s)*1.15,26/(combatCS*c.cam.z));
+  if(Math.hypot(w.x-s.x,w.y-s.y)<rad){c.selected=s.uid;showToast('Wybrano: '+s.name+' — tap wróg = atak, tap puste = ruch');return;}
  }
  const targets=c.enemy.filter(e=>e.hp>0&&!e.escaped).concat(c.fighters.filter(f=>f.side==='enemy'&&f.hp>0));
  for(const s of targets){
   const ty=SHIP_TYPES[s.type];if(!ty)continue;
-  const px=cx+s.x*cs,py=cy+s.y*cs,rr=Math.max(22,combatShipFullPx(ty)*.58);
-  if(Math.hypot(px-x,py-y)<rr){const chosen=c.player.find(p=>p.uid===c.selected&&p.hp>0);if(chosen){chosen.orderTarget=s.uid;chosen.moveTo=null;showToast(chosen.name+' atakuje '+s.name);}else{c.focus=s.uid;showToast('Cel: '+s.name);}return;}
+  const rad=Math.max(unitRadius(s)*1.15,22/(combatCS*c.cam.z));
+  if(Math.hypot(w.x-s.x,w.y-s.y)<rad){const chosen=c.player.find(p=>p.uid===c.selected&&p.hp>0);if(chosen){chosen.orderTarget=s.uid;chosen.moveTo=null;showToast(chosen.name+' atakuje '+s.name);}else{c.focus=s.uid;showToast('Cel: '+s.name);}return;}
  }
  const chosen=c.player.find(p=>p.uid===c.selected&&p.hp>0);
- if(chosen){const wx=clamp((x-cx)/cs,-360,360),wy=clamp((y-cy)/cs,-185,185);chosen.moveTo={x:wx,y:wy};chosen.orderTarget=null;showToast(chosen.name+' leci we wskazany punkt');}else{c.selected=null;c.focus=null;}
+ if(chosen){chosen.moveTo={x:clamp(w.x,-380,380),y:clamp(w.y,-180,180)};chosen.orderTarget=null;showToast(chosen.name+' leci we wskazany punkt');}else{c.selected=null;c.focus=null;}
 }
 canvas.addEventListener('pointerdown',e=>{
  pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
@@ -1471,7 +1284,10 @@ canvas.addEventListener('pointerdown',e=>{
  }else if(view==='map'){
   if(pointers.size===1)drag={mode:'map',sx:e.clientX,sy:e.clientY,px:e.clientX,py:e.clientY,moved:false};
   else if(pointers.size===2){const a=[...pointers.values()];gesture={type:'map',dist:Math.max(1,Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y)),z:cam.zoom};drag=null;}
- }else if(view==='combat'){if(pointers.size===1)drag={mode:'tap',sx:e.clientX,sy:e.clientY,moved:false};}
+ }else if(view==='combat'&&combat){
+  if(pointers.size===1)drag={mode:'combat',sx:e.clientX,sy:e.clientY,px:e.clientX,py:e.clientY,moved:false};
+  else if(pointers.size===2){const a=[...pointers.values()];gesture={type:'combat',dist:Math.max(1,Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y)),z:combat.cam.z};drag=null;}
+ }
 });
 canvas.addEventListener('pointermove',e=>{
  if(!pointers.has(e.pointerId))return;pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
@@ -1479,23 +1295,23 @@ canvas.addEventListener('pointermove',e=>{
   const a=[...pointers.values()],d=Math.max(1,Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y));
   if(gesture.type==='fleet'){cf.z=clamp(gesture.z*(d/gesture.dist),.22,2.6);const ang=Math.atan2(a[1].y-a[0].y,a[1].x-a[0].x);let da=ang-gesture.ang;while(da>Math.PI)da-=Math.PI*2;while(da<-Math.PI)da+=Math.PI*2;cf.rot=gesture.rot+da;}
   else if(gesture.type==='map'){cam.zoom=clamp(gesture.z*(d/gesture.dist),.03,2.6);}
+  else if(gesture.type==='combat'&&combat){combat.cam.z=clamp(gesture.z*(d/gesture.dist),.45,3);}
   return;
  }
  if(!drag)return;
  if(drag.mode==='ship'){if(!drag.moved&&Math.hypot(e.clientX-drag.sx,e.clientY-drag.sy)>6)drag.moved=true;if(drag.moved){const cur=fS2W(e.clientX,e.clientY),st=fS2W(drag.sx,drag.sy);drag.ship.fx=drag.startFx+(cur.x-st.x);drag.ship.fy=drag.startFy+(cur.y-st.y);}}
  else if(drag.mode==='pan'){const dx=e.clientX-drag.px,dy=e.clientY-drag.py;if(Math.hypot(e.clientX-drag.sx,e.clientY-drag.sy)>6)drag.moved=true;const c=Math.cos(cf.rot),s=Math.sin(cf.rot);cf.x-=(dx*c+dy*s)/cf.z;cf.y-=(-dx*s+dy*c)/cf.z;drag.px=e.clientX;drag.py=e.clientY;}
  else if(drag.mode==='map'){const dx=e.clientX-drag.px,dy=e.clientY-drag.py;if(Math.hypot(e.clientX-drag.sx,e.clientY-drag.sy)>6)drag.moved=true;cam.x-=dx/cam.zoom;cam.y-=dy/cam.zoom;drag.px=e.clientX;drag.py=e.clientY;}
- else if(drag.mode==='tap'){if(Math.hypot(e.clientX-drag.sx,e.clientY-drag.sy)>8)drag.moved=true;}
+ else if(drag.mode==='combat'&&combat){const dx=e.clientX-drag.px,dy=e.clientY-drag.py;if(Math.hypot(e.clientX-drag.sx,e.clientY-drag.sy)>8)drag.moved=true;if(drag.moved){const scale=combatCS*combat.cam.z;combat.cam.x-=dx/scale;combat.cam.y-=dy/scale;combat.cam.x=clamp(combat.cam.x,-400,400);combat.cam.y=clamp(combat.cam.y,-200,200);drag.px=e.clientX;drag.py=e.clientY;}}
 });
 canvas.addEventListener('pointerup',e=>{
  pointers.delete(e.pointerId);if(pointers.size<2)gesture=null;
  const d=drag;drag=null;if(!d)return;if(pointers.size>=1)return;
  if(view==='fleet'&&(d.mode==='ship'||d.mode==='pan')){if(d.mode==='ship'){if(d.moved){saveGame();showToast('Formacja zapisana');}else{fleetSelectedUid=d.uid;openFleetShipInfo(d.ship);}}}
  else if(view==='map'&&d.mode==='map'){if(!d.moved)handleMapTap(e.clientX,e.clientY);}
- else if(view==='combat'&&d.mode==='tap'){if(!d.moved)handleCombatTap(e.clientX,e.clientY);}
+ else if(view==='combat'&&d.mode==='combat'){if(!d.moved)handleCombatTap(e.clientX,e.clientY);}
 });
 canvas.addEventListener('pointercancel',e=>{pointers.delete(e.pointerId);if(pointers.size<2)gesture=null;drag=null;});
-
 /* ===== PĘTLA ===== */
 function updateFactories(dt){
  if(!state)return;
