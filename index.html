@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<title>Wolna Koalicja — Etap 2A</title>
+<title>Wolna Koalicja — Etap 2B</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;user-select:none}
 html,body{width:100%;height:100%;overflow:hidden;background:#05070f;color:#e2e8f0;font-family:system-ui,-apple-system,sans-serif;touch-action:none}
@@ -18,11 +18,12 @@ canvas{display:block;width:100%;height:100%}
 .btn.primary{background:#0284c7;border-color:#38bdf8;color:#fff}
 .btn.danger{background:#991b1b;border-color:#ef4444;color:#fff}
 .btn.success{background:#166534;border-color:#22c55e;color:#fff}
+.btn:disabled{opacity:.45;pointer-events:none}
 .dot{position:absolute;top:-4px;right:-4px;width:11px;height:11px;background:#ef4444;border-radius:50%;box-shadow:0 0 8px #ef4444;display:none}
 .panel{position:fixed;z-index:20;background:#0b1120f2;border:1px solid #334155;border-radius:14px;padding:12px;display:none;flex-direction:column;gap:8px;overflow-y:auto;box-shadow:0 10px 30px #000c}
-#planetPanel{left:8px;right:8px;bottom:70px;max-height:62vh}
+#planetPanel{left:8px;right:8px;bottom:70px;max-height:66vh}
 #fleetPanel{left:8px;right:8px;bottom:70px;max-height:62vh}
-#infoPanel{left:8px;right:8px;bottom:70px;max-height:55vh}
+#infoPanel{left:8px;right:8px;bottom:70px;max-height:58vh}
 .row{display:flex;justify-content:space-between;align-items:center;gap:8px;background:#111827;padding:8px;border-radius:9px;border:1px solid #1e293b;font-size:12px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .small{font-size:11px;color:#94a3b8}
@@ -37,6 +38,8 @@ canvas{display:block;width:100%;height:100%}
 #travelBar{position:fixed;top:90px;left:50%;transform:translateX(-50%);z-index:30;background:#0f172aee;border:1px solid #f59e0b;padding:8px 14px;border-radius:10px;font-size:12px;display:none;text-align:center}
 .camctl{position:fixed;right:8px;top:64px;z-index:12;display:none;flex-direction:column;gap:5px}
 .cbtn{width:40px;height:40px;border-radius:10px;background:#1e293bcc;border:1px solid #475569;color:#e2e8f0;font-size:16px;font-weight:700;cursor:pointer}
+.bar{height:5px;background:#1e293b;border-radius:3px;overflow:hidden;margin-top:4px}
+.bar>div{height:5px;background:#38bdf8}
 </style>
 </head>
 <body>
@@ -144,6 +147,14 @@ const UNIQ=[
  {id:'unique_cruiser',name:'Krążownik Sędzia Ostateczny',cls:'Unikat',side:'enemy',style:'cruiser',hp:22000,shield:4200,speed:42,dmg:135,rate:.72,range:540,len:520,wid:165,turrets:18,scale:.93,hangar:10,unique:1}
 ];
 UNIQ.forEach(u=>{u.isFighter=false;u.isBomber=false;SHIP_TYPES[u.id]=u;ENEMY_UNIQ.push(u.id);});
+const BASE_UNITS=['base_outpost','base_station','base_citadel','base_fortress'];
+const BASE_DEFS=[
+ {id:'base_outpost',name:'Placówka Kethar',cls:'Baza kosmiczna',side:'enemy',style:'corvette',hp:5200,shield:1500,speed:0,dmg:45,rate:.8,range:450,len:170,wid:64,turrets:6,scale:1.2,isBase:true,baseSize:0},
+ {id:'base_station',name:'Stacja Kethar',cls:'Baza kosmiczna',side:'enemy',style:'frigate',hp:9800,shield:3000,speed:0,dmg:65,rate:.75,range:480,len:250,wid:92,turrets:9,scale:1.4,isBase:true,baseSize:1},
+ {id:'base_citadel',name:'Cytadela Kethar',cls:'Baza kosmiczna',side:'enemy',style:'destroyer',hp:18500,shield:5500,speed:0,dmg:95,rate:.7,range:520,len:330,wid:122,turrets:13,scale:1.6,isBase:true,baseSize:2},
+ {id:'base_fortress',name:'Forteca Kethar',cls:'Baza kosmiczna',side:'enemy',style:'cruiser',hp:34000,shield:9000,speed:0,dmg:135,rate:.65,range:560,len:430,wid:152,turrets:18,scale:1.8,isBase:true,baseSize:3}
+];
+BASE_DEFS.forEach(b=>{b.isFighter=false;b.isBomber=false;SHIP_TYPES[b.id]=b;});
 BUILDABLE.sort((a,b)=>SHIP_TYPES[a].costC-SHIP_TYPES[b].costC);
 const OWN_F='own_fighter_0',OWN_B='own_bomber_0',EN_F='enemy_fighter_0',EN_B='enemy_bomber_0';
 
@@ -153,7 +164,16 @@ const SYL2=['tis','ran','lum','vik','dia','vor','dor','lion','thar','rik','nis',
 const ROMAN=['',' I',' II',' III',' IV',' V',' VI','-Prime','-Major','-Minor','-9','-7','-X'];
 function genPlanetName(i){return SYL1[(i*7+3)%SYL1.length]+SYL2[(i*13+5)%SYL2.length]+ROMAN[(i*3+1)%ROMAN.length];}
 const GALAXY_COUNT=1000;
-let galaxy=[],galaxySeed=424242;
+let galaxy=[],galaxySeed=424242,bases=[];
+function generateBases(seed){
+ const rng=rand(seed+7777);bases=[];const BN=['Placówka','Stacja','Cytadela','Forteca'];
+ for(let i=0;i<28;i++){
+  const angle=rng()*Math.PI*2,dist=600+Math.pow(rng(),.7)*4200;
+  const x=Math.cos(angle)*dist+(rng()-.5)*300,y=Math.sin(angle)*dist+(rng()-.5)*300;
+  const size=dist<1500?0:dist<2600?1:dist<3600?2:3;
+  bases.push({id:i,x,y,size,name:BN[size]+' Kethar '+genPlanetName(3000+i*13),garrisonSeed:Math.floor(rng()*1e9)});
+ }
+}
 function generateGalaxy(seed){
  galaxySeed=seed;const rng=rand(seed);galaxy=[];
  for(let i=0;i<GALAXY_COUNT;i++){
@@ -165,20 +185,24 @@ function generateGalaxy(seed){
   let owner='enemy';if(i===0)owner='player';else if(i<=60||rng()<.03)owner='neutral';
   galaxy.push({id:i,name:i===0?'Ostoja-9':genPlanetName(i),x,y,owner,discovered:i===0,pop:i===0?420:50+Math.floor(rng()*950),rich:.7+rng()*.8,garrisonSeed:Math.floor(rng()*1e9),cleared:false});
  }
+ generateBases(seed);
 }
 const starsBg=[];{const r=rand(777);for(let i=0;i<260;i++)starsBg.push({x:r()*6000-3000,y:r()*6000-3000,s:r()<.15?2:1.2,c:r()<.2?'#7dd3fc':'#475569'});}
 
 /* ===== STAN ===== */
-const SAVE_KEY='wolna_koalicja_v3';
+const SAVE_KEY='wolna_koalicja_v4';
 let state=null,view='fleet',cam={x:0,y:0,zoom:.12},selectedPlanet=null,travel=null,combat=null;
 let cf={x:0,y:0,z:.75,rot:0};
-let intelTimer=15,intelUid=1,shipUid=1,lastTime=performance.now(),timeSec=0,saveTimer=4,uiTimer=0,lastTop='',lastView='';
+let intelTimer=15,intelUid=1,shipUid=1,lastTime=performance.now(),timeSec=0,saveTimer=4,uiTimer=0,queueUiTimer=0,lastTop='',lastView='';
 let fleetSelectedUid=null,mapVisited=false;
 const pointers=new Map();let drag=null,gesture=null;
 
 function makeShip(typeId){const t=SHIP_TYPES[typeId];if(!t)return null;return{uid:shipUid++,type:typeId,name:t.name,hp:t.hp,maxHp:t.hp,shield:t.shield||0,maxShield:t.shield||0,x:0,y:0,fx:0,fy:0,angle:0,turretAngles:Array(t.turrets||0).fill(0),cooldown:Math.random(),hangarFighters:0,hangarBombers:0,captured:false,repairing:false,repairLeft:0,repairTotal:0};}
 function getActiveFleet(){return state.fleets.find(f=>f.id===state.activeFleetId)||state.fleets[0];}
 function getOv(p){if(!state.overrides[p.id])state.overrides[p.id]={discovered:p.discovered};return state.overrides[p.id];}
+function getBuildings(ov){if(!ov.buildings)ov.buildings={shipyard:1,radar:1,storage:1};if(ov.buildings.shipyard==null)ov.buildings.shipyard=1;if(ov.buildings.radar==null)ov.buildings.radar=1;if(ov.buildings.storage==null)ov.buildings.storage=1;return ov.buildings;}
+function getQueue(ov){if(!Array.isArray(ov.queue))ov.queue=[];return ov.queue;}
+function isPlayerPlanet(id){const p=galaxy[id];if(!p)return false;const ov=getOv(p);return p.owner==='player'||ov.owner==='player';}
 function discover(p){getOv(p).discovered=true;}
 function placeNewShip(f,s){const n=f.ships.length,cols=3,col=n%cols,row=Math.floor(n/cols);s.fx=(col-(cols-1)/2)*280;s.fy=(row-1)*200;}
 function addShipToFleet(f,s){placeNewShip(f,s);f.ships.push(s);}
@@ -201,17 +225,25 @@ function showModal(title,text,buttons){
  buttons.forEach(bt=>{const el=document.createElement('button');el.className='btn '+(bt.cls||'primary');el.style.justifyContent='center';el.textContent=bt.label;el.onclick=()=>{closeModal();if(bt.fn)bt.fn();};w.appendChild(el);});
  m.style.display='flex';
 }
+function maxRadarLevel(){let m=1;for(const k in state.overrides){const o=state.overrides[k],p=galaxy[Number(k)];if(!p)continue;if(p.owner==='player'||o.owner==='player'){const b=getBuildings(o);if(b.radar>m)m=b.radar;}}return m;}
+function maxStorageLevel(){let m=1;for(const k in state.overrides){const o=state.overrides[k],p=galaxy[Number(k)];if(!p)continue;if(p.owner==='player'||o.owner==='player'){const b=getBuildings(o);if(b.storage>m)m=b.storage;}}return m;}
+function caps(){const lvl=maxStorageLevel();return{c:15000+lvl*12000,m:8000+lvl*6000,cr:1500+lvl*800};}
+function revealNearbyBases(){
+ if(!state)return;const rad=maxRadarLevel(),reveal=1400+rad*550;
+ const players=galaxy.filter(p=>p.owner==='player'||(state.overrides[p.id]&&state.overrides[p.id].owner==='player'));
+ for(const b of bases){if(state.basesDestroyed[b.id]||state.basesSeen[b.id])continue;for(const p of players){if(Math.hypot(b.x-p.x,b.y-p.y)<reveal){state.basesSeen[b.id]=true;break;}}}
+}
 function initNewGame(){
  shipUid=1;generateGalaxy(424242);
  const flag=makeShip('own_corvette_1');flag.name='WK Iskra';flag.hangarFighters=4;flag.fx=0;flag.fy=0;
- state={credits:6500,materials:3200,crew:700,time:0,fleets:[{id:1,name:'Flota 1',ships:[flag],posPlanet:0,sel:false}],nextFleetId:2,activeFleetId:1,overrides:{0:{discovered:true,factories:{credits:1,materials:1,crew:1}}},intel:[],intelUid:1,intelTimer:15,kills:0,captured:0};
+ state={credits:6500,materials:3200,crew:700,time:0,fleets:[{id:1,name:'Flota 1',ships:[flag],posPlanet:0,sel:false}],nextFleetId:2,activeFleetId:1,overrides:{0:{discovered:true,factories:{credits:1,materials:1,crew:1},buildings:{shipyard:1,radar:1,storage:1},queue:[]}},intel:[],intelUid:1,intelTimer:15,kills:0,captured:0,basesSeen:{},basesDestroyed:{}};
  selectedPlanet=galaxy[0];view='fleet';cam={x:0,y:0,zoom:.12};cf={x:0,y:0,z:.75,rot:0};travel=null;combat=null;intelTimer=15;intelUid=1;fleetSelectedUid=null;mapVisited=false;lastTop='';
- closeAllPanels();document.getElementById('travelBar').style.display='none';updateTopbar(true);saveGame();
+ revealNearbyBases();closeAllPanels();document.getElementById('travelBar').style.display='none';updateTopbar(true);saveGame();
 }
 function saveGame(){
  if(!state||combat)return;
  try{
-  const slim={credits:state.credits,materials:state.materials,crew:state.crew,time:state.time,nextFleetId:state.nextFleetId,activeFleetId:state.activeFleetId,overrides:state.overrides,kills:state.kills,captured:state.captured,seed:galaxySeed,intel:Array.isArray(state.intel)?state.intel:[],intelUid,intelTimer,
+  const slim={credits:state.credits,materials:state.materials,crew:state.crew,time:state.time,nextFleetId:state.nextFleetId,activeFleetId:state.activeFleetId,overrides:state.overrides,kills:state.kills,captured:state.captured,basesSeen:state.basesSeen||{},basesDestroyed:state.basesDestroyed||{},seed:galaxySeed,intel:Array.isArray(state.intel)?state.intel:[],intelUid,intelTimer,
    fleets:state.fleets.map(f=>({id:f.id,name:f.name,posPlanet:f.posPlanet,sel:!!f.sel,ships:f.ships.map(s=>({uid:s.uid,type:s.type,name:s.name,hp:s.hp,maxHp:s.maxHp,shield:s.shield,maxShield:s.maxShield,fx:s.fx||0,fy:s.fy||0,hangarFighters:s.hangarFighters||0,hangarBombers:s.hangarBombers||0,captured:!!s.captured,repairing:!!s.repairing,repairLeft:s.repairLeft||0,repairTotal:s.repairTotal||0}))}))};
   localStorage.setItem(SAVE_KEY,JSON.stringify(slim));
  }catch(e){}
@@ -220,12 +252,14 @@ function loadGame(){
  try{
   const raw=localStorage.getItem(SAVE_KEY);if(!raw)return false;
   const s=JSON.parse(raw);generateGalaxy(s.seed||424242);shipUid=1000;
-  state={credits:s.credits??6500,materials:s.materials??3200,crew:s.crew??700,time:s.time||0,nextFleetId:s.nextFleetId||2,activeFleetId:s.activeFleetId||1,overrides:s.overrides||{},kills:s.kills||0,captured:s.captured||0,intel:Array.isArray(s.intel)?s.intel:[],
+  const intel=(Array.isArray(s.intel)?s.intel:[]).map(i=>i.kind?i:Object.assign({},i,{kind:'planet'}));
+  state={credits:s.credits??6500,materials:s.materials??3200,crew:s.crew??700,time:s.time||0,nextFleetId:s.nextFleetId||2,activeFleetId:s.activeFleetId||1,overrides:s.overrides||{},kills:s.kills||0,captured:s.captured||0,intel,basesSeen:s.basesSeen||{},basesDestroyed:s.basesDestroyed||{},
    fleets:(s.fleets||[]).map(f=>({id:f.id,name:f.name,posPlanet:f.posPlanet||0,sel:!!f.sel,ships:(f.ships||[]).map(sh=>{const ns=makeShip(sh.type);if(!ns)return null;ns.uid=sh.uid;ns.name=sh.name;ns.hp=sh.hp;ns.maxHp=sh.maxHp;ns.shield=sh.shield;ns.maxShield=sh.maxShield;ns.fx=sh.fx||0;ns.fy=sh.fy||0;ns.hangarFighters=sh.hangarFighters||0;ns.hangarBombers=sh.hangarBombers||0;ns.captured=!!sh.captured;ns.repairing=!!sh.repairing;ns.repairLeft=sh.repairLeft||0;ns.repairTotal=sh.repairTotal||0;return ns;}).filter(Boolean)}))};
   if(!state.fleets.length)return false;
   if(!state.fleets.find(f=>f.id===state.activeFleetId))state.activeFleetId=state.fleets[0].id;
   intelUid=s.intelUid||1;if(state.intel.length)intelUid=Math.max(intelUid,...state.intel.map(i=>i.id||0))+1;
   intelTimer=s.intelTimer||20;selectedPlanet=galaxy[0];mapVisited=false;cf={x:0,y:0,z:.75,rot:0};
+  revealNearbyBases();
   return true;
  }catch(e){console.warn(e);return false;}
 }
@@ -240,24 +274,27 @@ function drawShip(c,ship,x,y,angle,scale,t,opts){
  const L=(type.len||(type.isFighter?32:type.isBomber?40:70))*scale*.5;
  const Wd=(type.wid||(type.isFighter?15:type.isBomber?19:24))*scale*.5;
  c.save();c.translate(x,y);c.rotate(angle);
- const nEng=style==='cruiser'?4:style==='destroyer'?3:style==='frigate'?2:(style==='corvette'?2:1);
- for(let e=0;e<nEng;e++){
-  const ey=nEng===1?0:(-Wd*.55+(e/(nEng-1))*Wd*1.1),ex=-L*.55;
-  const flick=.75+Math.sin(t*18+ship.uid*.7+e)*.25,fl=(14+flick*10)*scale;
-  let g=c.createLinearGradient(ex,0,ex-fl,0);g.addColorStop(0,'#f0f9ff');g.addColorStop(.3,glow);g.addColorStop(1,'rgba(0,0,0,0)');
-  c.fillStyle=g;c.beginPath();c.moveTo(ex,ey-Wd*.13);c.lineTo(ex-fl,ey);c.lineTo(ex,ey+Wd*.13);c.closePath();c.fill();
-  g=c.createLinearGradient(ex,0,ex-fl*.45,0);g.addColorStop(0,'#fff');g.addColorStop(1,'rgba(255,255,255,0)');
-  c.fillStyle=g;c.beginPath();c.moveTo(ex,ey-Wd*.05);c.lineTo(ex-fl*.45,ey);c.lineTo(ex,ey+Wd*.05);c.closePath();c.fill();
+ if(!type.isBase){
+  const nEng=style==='cruiser'?4:style==='destroyer'?3:style==='frigate'?2:(style==='corvette'?2:1);
+  for(let e=0;e<nEng;e++){
+   const ey=nEng===1?0:(-Wd*.55+(e/(nEng-1))*Wd*1.1),ex=-L*.55;
+   const flick=.75+Math.sin(t*18+ship.uid*.7+e)*.25,fl=(14+flick*10)*scale;
+   let g=c.createLinearGradient(ex,0,ex-fl,0);g.addColorStop(0,'#f0f9ff');g.addColorStop(.3,glow);g.addColorStop(1,'rgba(0,0,0,0)');
+   c.fillStyle=g;c.beginPath();c.moveTo(ex,ey-Wd*.13);c.lineTo(ex-fl,ey);c.lineTo(ex,ey+Wd*.13);c.closePath();c.fill();
+   g=c.createLinearGradient(ex,0,ex-fl*.45,0);g.addColorStop(0,'#fff');g.addColorStop(1,'rgba(255,255,255,0)');
+   c.fillStyle=g;c.beginPath();c.moveTo(ex,ey-Wd*.05);c.lineTo(ex-fl*.45,ey);c.lineTo(ex,ey+Wd*.05);c.closePath();c.fill();
+  }
  }
  c.fillStyle=main;c.strokeStyle='#09090b';c.lineWidth=Math.max(.8,1.1*scale);
  const nose=style==='fighter'?L*.62:style==='bomber'?L*.42:style==='corvette'?L*.55:style==='frigate'?L*.52:style==='destroyer'?L*.55:L*.52;
  c.beginPath();
- if(style==='fighter'){c.moveTo(nose,0);c.lineTo(L*.15,-Wd*.55);c.lineTo(-L*.35,-Wd);c.lineTo(-L*.55,-Wd*.85);c.lineTo(-L*.4,-Wd*.35);c.lineTo(-L*.55,-Wd*.15);c.lineTo(-L*.55,Wd*.15);c.lineTo(-L*.4,Wd*.35);c.lineTo(-L*.55,Wd*.85);c.lineTo(-L*.35,Wd);c.lineTo(L*.15,Wd*.55);}
+ if(type.isBase){c.moveTo(L*.5,0);c.lineTo(L*.35,-Wd*.6);c.lineTo(-L*.35,-Wd*.55);c.lineTo(-L*.5,-Wd*.35);c.lineTo(-L*.5,Wd*.35);c.lineTo(-L*.35,Wd*.55);c.lineTo(L*.35,Wd*.6);}
+ else if(style==='fighter'){c.moveTo(nose,0);c.lineTo(L*.15,-Wd*.55);c.lineTo(-L*.35,-Wd);c.lineTo(-L*.55,-Wd*.85);c.lineTo(-L*.4,-Wd*.35);c.lineTo(-L*.55,-Wd*.15);c.lineTo(-L*.55,Wd*.15);c.lineTo(-L*.4,Wd*.35);c.lineTo(-L*.55,Wd*.85);c.lineTo(-L*.35,Wd);c.lineTo(L*.15,Wd*.55);}
  else if(style==='bomber'){c.moveTo(nose,0);c.lineTo(L*.2,-Wd*.35);c.lineTo(-L*.2,-Wd*.55);c.lineTo(-L*.5,-Wd*.5);c.lineTo(-L*.55,Wd*.5);c.lineTo(-L*.2,Wd*.55);c.lineTo(L*.2,Wd*.35);}
  else{const tp=style==='cruiser'?.28:style==='destroyer'?.32:.38;c.moveTo(nose,0);c.lineTo(L*.35,-Wd*tp);c.lineTo(-L*.15,-Wd*.55);c.lineTo(-L*.35,-Wd*.5);c.lineTo(-L*.55,-Wd*.38);c.lineTo(-L*.55,Wd*.38);c.lineTo(-L*.35,Wd*.5);c.lineTo(-L*.15,Wd*.55);c.lineTo(L*.35,Wd*tp);}
  c.closePath();c.fill();c.stroke();
  if(style!=='fighter'&&style!=='bomber'){
-  const pods=style==='corvette'?2:style==='frigate'?3:style==='destroyer'?4:5;
+  const pods=type.isBase?4:style==='corvette'?2:style==='frigate'?3:style==='destroyer'?4:5;
   for(let side=-1;side<=1;side+=2){for(let i=0;i<pods;i++){const px=-L*.45+(i/Math.max(1,pods-1))*L*.55,pw=L*.11,ph=Wd*.35,py=side*Wd*.5+(side>0?-ph*.5:ph*.5);c.fillStyle=dark;c.fillRect(px,py,pw,ph);c.strokeRect(px,py,pw,ph);c.fillStyle=light;c.fillRect(px+pw*.3,py+ph*.35,pw*.4,ph*.3);}}
  }
  c.strokeStyle=own?'#3a4657':'#3a2e22';c.lineWidth=Math.max(.6,scale*.7);c.beginPath();c.moveTo(-L*.4,-Wd*.28);c.lineTo(L*.3,-Wd*.18);c.moveTo(-L*.4,Wd*.28);c.lineTo(L*.3,Wd*.18);c.moveTo(-L*.1,-Wd*.35);c.lineTo(-L*.1,Wd*.35);c.stroke();
@@ -272,7 +309,7 @@ function drawShip(c,ship,x,y,angle,scale,t,opts){
 }
 function scaleFleet(t){const base=(t.isFighter||t.isBomber)?(t.scale||.45)*2.2:(t.scale||1);return base*1.4;}
 function scaleCombat(t,cs){const base=(t.isFighter||t.isBomber)?(t.scale||.45)*2.4:(t.scale||1);return base*.95*Math.max(.55,Math.min(1.1,cs*1.45));}
-function unitRadius(s){const ty=SHIP_TYPES[s.type];if(!ty)return 18;if(ty.isFighter||ty.isBomber)return 14;return Math.max(18,(ty.len||60)*(ty.scale||1)*0.45);}
+function unitRadius(s){const ty=SHIP_TYPES[s.type];if(!ty)return 18;if(ty.isBase)return Math.max(40,(ty.len||60)*(ty.scale||1)*0.35);if(ty.isFighter||ty.isBomber)return 14;return Math.max(18,(ty.len||60)*(ty.scale||1)*0.45);}
 
 /* ===== KAMERA FLOTY ===== */
 function fW2S(wx,wy){const dx=wx-cf.x,dy=wy-cf.y,c=Math.cos(cf.rot),s=Math.sin(cf.rot);return{x:W/2+(dx*c-dy*s)*cf.z,y:H/2+(dx*s+dy*c)*cf.z};}
@@ -297,22 +334,18 @@ function drawMap(t){
   if(selectedPlanet&&selectedPlanet.id===p.id){ctx.strokeStyle='#38bdf8';ctx.lineWidth=2;ctx.beginPath();ctx.arc(s.x,s.y,rad+5,0,Math.PI*2);ctx.stroke();}
   if(cam.zoom>.18||p.id===0){ctx.fillStyle=isPlayer?'#86efac':(p.owner==='enemy'?'#fca5a5':'#cbd5e1');ctx.font='bold 10px sans-serif';ctx.textAlign='center';ctx.fillText(p.name,s.x,s.y+rad+11);}
  }
+ for(const b of bases){if(state.basesDestroyed[b.id]||!state.basesSeen[b.id])continue;const s=worldToScreen(b.x,b.y);if(s.x<-30||s.x>W+30||s.y<-30||s.y>H+30)continue;const sz=5+b.size*2.2;ctx.save();ctx.translate(s.x,s.y);ctx.rotate(Math.PI/4);ctx.fillStyle='#f97316';ctx.fillRect(-sz/2,-sz/2,sz,sz);ctx.strokeStyle='#fff7ed';ctx.lineWidth=1;ctx.strokeRect(-sz/2,-sz/2,sz,sz);ctx.restore();if(cam.zoom>.35){ctx.fillStyle='#fdba74';ctx.font='9px sans-serif';ctx.textAlign='center';ctx.fillText(b.name,s.x,s.y+sz+10);}}
  if(Array.isArray(state.intel))for(const it of state.intel){const s=worldToScreen(it.x,it.y),pulse=1+Math.sin(t*6+(it.id||0))*.28;ctx.save();ctx.translate(s.x,s.y);ctx.strokeStyle='#f59e0b';ctx.lineWidth=2;ctx.beginPath();ctx.arc(0,0,11*pulse*Math.min(1.6,Math.max(.8,cam.zoom*1.6)),0,Math.PI*2);ctx.stroke();ctx.fillStyle='#f59e0b';ctx.beginPath();ctx.arc(0,0,4,0,Math.PI*2);ctx.fill();ctx.fillStyle='#0f172a';ctx.font='bold 10px sans-serif';ctx.textAlign='center';ctx.fillText('!',0,3.5);ctx.restore();}
  state.fleets.forEach((fl,i)=>{const pl=galaxy[fl.posPlanet];if(!pl)return;const s=worldToScreen(pl.x,pl.y),ox=((i%3)-1)*11,oy=Math.floor(i/3)*12-16,x=s.x+ox,y=s.y+oy;ctx.fillStyle='#22d3ee';ctx.beginPath();ctx.moveTo(x+7,y);ctx.lineTo(x-5,y-4);ctx.lineTo(x-5,y+4);ctx.closePath();ctx.fill();if(fl.id===state.activeFleetId){ctx.strokeStyle='#fef08a';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(x,y,10,0,Math.PI*2);ctx.stroke();}});
  ctx.fillStyle='#94a3b8';ctx.font='11px sans-serif';ctx.textAlign='left';
- ctx.fillText(`Galaktyka — 1000 planet | Wróg: 900 | Cynki: ${state.intel.length}`,12,68);
- ctx.fillText('Przeciągnij: przesuń • Pinch: zoom • Tap: planeta/flota/cynk',12,84);
+ ctx.fillText('Galaktyka — 1000 planet | Wróg: 900 | Cynki: '+state.intel.length,12,68);
+ ctx.fillText('Przeciągnij: przesuń • Pinch: zoom • Tap: planeta/baza/flota/cynk',12,84);
 }
 
 /* ===== WIDOK FLOTY ===== */
 function hitFleetShip(sx,sy){
  const f=getActiveFleet();if(!f)return null;
- for(const sh of f.ships){
-  const ty=SHIP_TYPES[sh.type];if(!ty)continue;
-  const s=fW2S(sh.fx||0,sh.fy||0);
-  const rr=Math.max(30,(ty.len||40)*scaleFleet(ty)*cf.z*.55);
-  if(Math.hypot(s.x-sx,s.y-sy)<rr)return sh;
- }
+ for(const sh of f.ships){const ty=SHIP_TYPES[sh.type];if(!ty)continue;const s=fW2S(sh.fx||0,sh.fy||0);const rr=Math.max(30,(ty.len||40)*scaleFleet(ty)*cf.z*.55);if(Math.hypot(s.x-sx,s.y-sy)<rr)return sh;}
  return null;
 }
 function drawFleetView(t){
@@ -323,31 +356,24 @@ function drawFleetView(t){
  ctx.save();ctx.translate(W/2,H/2);ctx.scale(cf.z,cf.z);ctx.rotate(cf.rot);ctx.translate(-cf.x,-cf.y);
  ctx.strokeStyle='rgba(56,189,248,.07)';ctx.lineWidth=1;
  for(let g=-1400;g<=1400;g+=200){ctx.beginPath();ctx.moveTo(g,-1400);ctx.lineTo(g,1400);ctx.stroke();ctx.beginPath();ctx.moveTo(-1400,g);ctx.lineTo(1400,g);ctx.stroke();}
- for(const sh of f.ships){
-  const ty=SHIP_TYPES[sh.type];if(!ty)continue;
-  const sc=scaleFleet(ty),L=(ty.len||40)*sc*.5;
-  if(fleetSelectedUid===sh.uid){ctx.strokeStyle='#38bdf8';ctx.lineWidth=2/cf.z;ctx.beginPath();ctx.arc(sh.fx||0,sh.fy||0,Math.max(28,L*1.25),0,Math.PI*2);ctx.stroke();}
-  drawShip(ctx,sh,sh.fx||0,sh.fy||0,0,sc,t,{showShield:true});
- }
+ for(const sh of f.ships){const ty=SHIP_TYPES[sh.type];if(!ty)continue;const sc=scaleFleet(ty),L=(ty.len||40)*sc*.5;if(fleetSelectedUid===sh.uid){ctx.strokeStyle='#38bdf8';ctx.lineWidth=2/cf.z;ctx.beginPath();ctx.arc(sh.fx||0,sh.fy||0,Math.max(28,L*1.25),0,Math.PI*2);ctx.stroke();}drawShip(ctx,sh,sh.fx||0,sh.fy||0,0,sc,t,{showShield:true});}
  ctx.restore();
  const showLabelsBase=cf.z>0.48;
  for(const sh of f.ships){
-  const ty=SHIP_TYPES[sh.type];if(!ty)continue;
-  const s=fW2S(sh.fx||0,sh.fy||0);if(s.x<-120||s.x>W+120||s.y<-60||s.y>H+60)continue;
-  const showLabels=showLabelsBase||fleetSelectedUid===sh.uid;
-  if(!showLabels)continue;
+  const ty=SHIP_TYPES[sh.type];if(!ty)continue;const s=fW2S(sh.fx||0,sh.fy||0);if(s.x<-120||s.x>W+120||s.y<-60||s.y>H+60)continue;
+  if(!(showLabelsBase||fleetSelectedUid===sh.uid))continue;
   ctx.fillStyle=sh.repairing?'#f59e0b':(sh.captured?'#fbbf24':'#f1f5f9');ctx.font='bold 11px sans-serif';ctx.textAlign='center';
   ctx.fillText(sh.name+(sh.repairing?' 🔧':''),s.x,s.y-22);
   ctx.fillStyle='#94a3b8';ctx.font='10px sans-serif';
-  ctx.fillText(`${ty.cls} • ${Math.ceil(sh.hp)}/${sh.maxHp}`+(ty.hangar?` • ✈️${sh.hangarFighters||0} 💣${sh.hangarBombers||0}`:''),s.x,s.y+28);
+  ctx.fillText(ty.cls+' • '+Math.ceil(sh.hp)+'/'+sh.maxHp+(ty.hangar?' • ✈️'+(sh.hangarFighters||0)+' 💣'+(sh.hangarBombers||0):''),s.x,s.y+28);
   const bw=Math.max(36,(ty.len||40)*scaleFleet(ty)*cf.z*.45);
   ctx.fillStyle='#1e293b';ctx.fillRect(s.x-bw/2,s.y+34,bw,4);ctx.fillStyle=sh.repairing?'#f59e0b':'#22c55e';ctx.fillRect(s.x-bw/2,s.y+34,bw*(sh.hp/sh.maxHp),4);
   if(sh.repairing){ctx.fillStyle='#f59e0b';ctx.font='9px sans-serif';ctx.fillText('naprawa '+Math.ceil(sh.repairLeft)+'s',s.x,s.y+46);}
  }
  ctx.fillStyle='#38bdf8';ctx.font='bold 13px sans-serif';ctx.textAlign='center';
- ctx.fillText(`${f.name} — ${pl.name} (${f.ships.length})`,W/2,72);
+ ctx.fillText(f.name+' — '+pl.name+' ('+f.ships.length+')',W/2,72);
  ctx.fillStyle='#94a3b8';ctx.font='10px sans-serif';
- ctx.fillText('1 palec na statku: przesuń formację • puste: pan • 2 palce: zoom+obrót',W/2,90);
+ ctx.fillText('1 palec na statku: formacja • puste: pan • 2 palce: zoom+obrót',W/2,90);
  if(f.ships.length===0){ctx.fillStyle='#f87171';ctx.font='bold 14px sans-serif';ctx.fillText('Brak statków! Zbuduj coś w Stoczni na planecie.',W/2,H/2);}
 }
 
@@ -355,61 +381,43 @@ function drawFleetView(t){
 function drawPlanetView(t){
  ctx.fillStyle='#05070f';ctx.fillRect(0,0,W,H);
  for(const st of starsBg){const x=((st.x+3000)%6000)/6000*W,y=((st.y+3000)%6000)/6000*H;ctx.fillStyle=st.c;ctx.globalAlpha=.45;ctx.fillRect(x,y,st.s,st.s);}ctx.globalAlpha=1;
- const p=selectedPlanet||galaxy[0],cx=W*.5,cy=H*.31,R=Math.min(W,H)*.16;
+ const p=selectedPlanet||galaxy[0],ov=getOv(p),isPlayer=p.owner==='player'||ov.owner==='player';
+ const cx=W*.5,cy=H*.31,R=Math.min(W,H)*.16;
  const g=ctx.createRadialGradient(cx-R*.3,cy-R*.3,R*.1,cx,cy,R);
- if(p.owner==='player'){g.addColorStop(0,'#4ade80');g.addColorStop(1,'#14532d');}else if(p.owner==='enemy'){g.addColorStop(0,'#f87171');g.addColorStop(1,'#450a0a');}else{g.addColorStop(0,'#cbd5e1');g.addColorStop(1,'#334155');}
+ if(isPlayer){g.addColorStop(0,'#4ade80');g.addColorStop(1,'#14532d');}else if(p.owner==='enemy'){g.addColorStop(0,'#f87171');g.addColorStop(1,'#450a0a');}else{g.addColorStop(0,'#cbd5e1');g.addColorStop(1,'#334155');}
  ctx.beginPath();ctx.arc(cx,cy,R,0,Math.PI*2);ctx.fillStyle=g;ctx.fill();ctx.strokeStyle='#38bdf8';ctx.lineWidth=2;ctx.stroke();
- ctx.strokeStyle=p.owner==='player'?'rgba(34,197,94,.35)':'rgba(56,189,248,.25)';ctx.lineWidth=6;ctx.beginPath();ctx.arc(cx,cy,R+7,0,Math.PI*2);ctx.stroke();
+ ctx.strokeStyle=isPlayer?'rgba(34,197,94,.35)':'rgba(56,189,248,.25)';ctx.lineWidth=6;ctx.beginPath();ctx.arc(cx,cy,R+7,0,Math.PI*2);ctx.stroke();
  ctx.fillStyle='#f8fafc';ctx.font='bold 16px sans-serif';ctx.textAlign='center';ctx.fillText(p.name,cx,cy+R+34);
- ctx.fillStyle=p.owner==='player'?'#4ade80':(p.owner==='enemy'?'#f87171':'#cbd5e1');ctx.font='12px sans-serif';
- ctx.fillText(p.owner==='player'?'Terytorium Wolnej Koalicji':(p.owner==='enemy'?'Hegemonia Kethar':'Planeta neutralna'),cx,cy+R+52);
+ ctx.fillStyle=isPlayer?'#4ade80':(p.owner==='enemy'?'#f87171':'#cbd5e1');ctx.font='12px sans-serif';
+ ctx.fillText(isPlayer?'Terytorium Wolnej Koalicji':(p.owner==='enemy'?'Hegemonia Kethar':'Planeta neutralna'),cx,cy+R+52);
 }
 
 /* ===== PANELE ===== */
-function isPlayerPlanet(id){const p=galaxy[id];if(!p)return false;const ov=getOv(p);return p.owner==='player'||ov.owner==='player';}
 function repairCost(s){const miss=Math.max(0,s.maxHp-s.hp);return{c:Math.ceil(miss*0.08),m:Math.ceil(miss*0.04),t:clamp(miss/Math.max(1,s.maxHp)*30,3,60)};}
 function repairShip(uid){
- const f=getActiveFleet();if(!f)return;
- const s=f.ships.find(x=>x.uid===uid);if(!s)return;
+ const f=getActiveFleet();if(!f)return;const s=f.ships.find(x=>x.uid===uid);if(!s)return;
  if(s.repairing){showToast('Statek już jest w naprawie');return;}
  if(!isPlayerPlanet(f.posPlanet)){showToast('Naprawa tylko na własnej planecie');return;}
  if(s.hp>=s.maxHp){showToast('Statek jest w pełni sprawny');return;}
- const rc=repairCost(s);
- if(state.credits<rc.c||state.materials<rc.m){showToast('Za mało zasobów na naprawę');return;}
- state.credits-=rc.c;state.materials-=rc.m;
- s.repairing=true;s.repairTotal=rc.t;s.repairLeft=rc.t;
- updateTopbar(true);saveGame();openFleetShipInfo(s);
- showToast('Naprawa rozpoczęta ('+Math.ceil(rc.t)+'s)');
+ const rc=repairCost(s);if(state.credits<rc.c||state.materials<rc.m){showToast('Za mało zasobów na naprawę');return;}
+ state.credits-=rc.c;state.materials-=rc.m;s.repairing=true;s.repairTotal=rc.t;s.repairLeft=rc.t;
+ updateTopbar(true);saveGame();openFleetShipInfo(s);showToast('Naprawa rozpoczęta ('+Math.ceil(rc.t)+'s)');
 }
 function updateRepairs(dt){
  if(!state)return;
- for(const f of state.fleets){
-  for(const s of f.ships){
-   if(!s.repairing)continue;
-   s.repairLeft-=dt;
-   if(s.repairLeft<=0){
-    s.repairing=false;s.repairLeft=0;s.hp=s.maxHp;s.shield=s.maxShield;
-    showToast('Naprawiono: '+s.name);
-   }
-  }
- }
+ for(const f of state.fleets)for(const s of f.ships){if(!s.repairing)continue;s.repairLeft-=dt;if(s.repairLeft<=0){s.repairing=false;s.repairLeft=0;s.hp=s.maxHp;s.shield=s.maxShield;showToast('Naprawiono: '+s.name);}}
 }
 function getSendFleetIds(){
  const sel=state.fleets.filter(f=>f.sel&&f.ships.length>0);
  let ids=sel.length?sel.map(f=>f.id):[state.activeFleetId];
  ids=ids.filter(id=>{const f=state.fleets.find(x=>x.id===id);return f&&f.ships.length;});
  if(!ids.length)return ids;
- for(const id of ids){
-  const f=state.fleets.find(x=>x.id===id);
-  if(f&&f.ships.some(s=>s.repairing)){showToast(f.name+': statek w naprawie – flota niedostępna');return null;}
- }
+ for(const id of ids){const f=state.fleets.find(x=>x.id===id);if(f&&f.ships.some(s=>s.repairing)){showToast(f.name+': statek w naprawie – flota niedostępna');return null;}}
  return ids;
 }
 function openPlanetInfo(p){
  selectedPlanet=p;closeAllPanels();const ov=getOv(p);
- if(!ov.discovered){
-  openPanel('infoPanel',`<div class="title">${p.name} <span class="small">Nieodkryta</span></div><div class="small">Sektor: (${Math.round(p.x)}, ${Math.round(p.y)})</div><div class="small">Brak danych wywiadowczych.</div><div class="grid2"><button class="btn primary" onclick="orderFlyTo(${p.id})">🚀 Leć tutaj</button><button class="btn" onclick="closeAllPanels()">Zamknij</button></div>`);return;
- }
+ if(!ov.discovered){openPanel('infoPanel',`<div class="title">${p.name} <span class="small">Nieodkryta</span></div><div class="small">Sektor: (${Math.round(p.x)}, ${Math.round(p.y)})</div><div class="small">Brak danych wywiadowczych.</div><div class="grid2"><button class="btn primary" onclick="orderFlyTo(${p.id})">🚀 Leć tutaj</button><button class="btn" onclick="closeAllPanels()">Zamknij</button></div>`);return;}
  const isPlayer=p.owner==='player'||ov.owner==='player',status=isPlayer?'Wolna Koalicja':(p.owner==='enemy'?'Hegemonia Kethar':'Neutralna');
  let gar='';
  if(p.owner==='enemy'&&!ov.cleared)gar='<div class="row"><span>Garnizon wroga</span><b>'+generateGarrison(p).length+' statków</b></div>';
@@ -417,19 +425,102 @@ function openPlanetInfo(p){
  else gar='<div class="row"><span>Garnizon wroga</span><b>Brak</b></div>';
  const sel=state.fleets.filter(f=>f.sel&&f.ships.length>0);
  const sendTxt=sel.length>1?'🚀 Wyślij zaznaczone ('+sel.length+')':'🚀 Wyślij flotę';
- openPanel('infoPanel',`<div class="title">${p.name} <span class="small">${status}</span></div><div class="small">Populacja: ${fmt(p.pop)} • Bogactwo: ${p.rich.toFixed(1)}x • Koordynaty: (${Math.round(p.x)}, ${Math.round(p.y)})</div>${gar}<div class="grid2"><button class="btn primary" onclick="orderFlyTo(${p.id})">${sendTxt}</button><button class="btn" onclick="closeAllPanels()">Zamknij</button></div>${isPlayer?`<button class="btn success" onclick="enterPlanetView(${p.id})">🪐 Wejdź do widoku planety</button>`:''}`);
+ let extra='';
+ if(isPlayer)extra+='<button class="btn success" onclick="enterPlanetView('+p.id+')">🪐 Wejdź do widoku planety</button>';
+ else if(p.owner==='neutral'){
+  extra+='<div class="small">Wymaga aktywnej floty na planecie. Możesz tu zbierać surowce, rekrutować i zbudować własną bazę.</div>';
+  extra+='<div class="grid2">';
+  extra+=ov.looted?'<button class="btn" disabled>Zebrano surowce</button>':'<button class="btn primary" onclick="lootNeutral('+p.id+')">⛏️ Zbierz surowce</button>';
+  extra+=ov.recruited?'<button class="btn" disabled>Zrekrutowano</button>':'<button class="btn primary" onclick="recruitNeutral('+p.id+')">👥 Rekrutuj (1500💰)</button>';
+  extra+='</div>';
+  extra+='<button class="btn success" onclick="buildBaseAt('+p.id+')">🏗️ Zbuduj bazę (25000💰 12000⛏️ 500👥)</button>';
+ }
+ openPanel('infoPanel',`<div class="title">${p.name} <span class="small">${status}</span></div><div class="small">Populacja: ${fmt(p.pop)} • Bogactwo: ${p.rich.toFixed(1)}x • Koordynaty: (${Math.round(p.x)}, ${Math.round(p.y)})</div>${gar}<div class="grid2"><button class="btn primary" onclick="orderFlyTo(${p.id})">${sendTxt}</button><button class="btn" onclick="closeAllPanels()">Zamknij</button></div>${extra}`);
+}
+function lootNeutral(id){
+ const p=galaxy[id],ov=getOv(p),f=getActiveFleet();
+ if(!f||f.posPlanet!==id){showToast('Wyślij najpierw aktywną flotę na planetę');return;}
+ if(ov.looted){showToast('Surowce już zebrane');return;}
+ ov.looted=true;state.credits+=180;state.materials+=120;state.crew+=25;updateTopbar(true);saveGame();openPlanetInfo(p);showToast('Zebrano: +180💰 +120⛏️ +25👥');
+}
+function recruitNeutral(id){
+ const p=galaxy[id],ov=getOv(p),f=getActiveFleet();
+ if(!f||f.posPlanet!==id){showToast('Wyślij najpierw aktywną flotę na planetę');return;}
+ if(ov.recruited){showToast('Rekrutacja już przeprowadzona');return;}
+ if(state.credits<1500){showToast('Za mało kredytów (1500💰)');return;}
+ state.credits-=1500;state.crew+=120;ov.recruited=true;updateTopbar(true);saveGame();openPlanetInfo(p);showToast('Zrekrutowano 120 załogi!');
+}
+function buildBaseAt(id){
+ const p=galaxy[id],ov=getOv(p),f=getActiveFleet();
+ if(!f||f.posPlanet!==id){showToast('Wyślij najpierw aktywną flotę na planetę');return;}
+ if(ov.owner==='player'||p.owner==='player'){showToast('Masz już tu bazę');return;}
+ const c=25000,m=12000,cr=500;
+ if(state.credits<c||state.materials<m||state.crew<cr){showToast('Za mało zasobów na bazę');return;}
+ state.credits-=c;state.materials-=m;state.crew-=cr;
+ ov.owner='player';ov.discovered=true;ov.factories={credits:1,materials:1,crew:1};ov.buildings={shipyard:1,radar:1,storage:1};ov.queue=[];ov.looted=true;ov.recruited=true;
+ revealNearbyBases();updateTopbar(true);saveGame();openPlanetInfo(p);showToast('Zbudowano bazę na '+p.name+'!');
 }
 function removeIntel(id){state.intel=state.intel.filter(i=>i.id!==id);if(!state.intel.length)document.getElementById('mapDot').style.display='none';closeAllPanels();saveGame();showToast('Cynk usunięty');}
 function selectIntel(it){
- const p=galaxy[it.planetId];selectedPlanet=p;
- openPanel('infoPanel',`<div class="title">📡 Cynk wywiadu</div><div class="small">Formacja w pobliżu <b>${p.name}</b>.</div><div class="row"><span>Siła</span><b>${it.desc}</b></div><div class="row"><span>Szacowany łup</span><b>${it.loot}💰</b></div><div class="grid2"><button class="btn danger" onclick="orderIntelAttack(${it.id})">⚔️ Atakuj</button><button class="btn" onclick="removeIntel(${it.id})">🗑️ Usuń cynk</button></div><button class="btn" onclick="closeAllPanels()">Później</button>`);
+ const kind=it.kind||'planet';let sub='';
+ if(kind==='planet'){const p=galaxy[it.planetId];selectedPlanet=p;sub='Formacja w pobliżu <b>'+p.name+'</b>.';}
+ else if(kind==='base'){const b=bases[it.baseId];sub='Wykryto bazę kosmiczną: <b>'+(b?b.name:'?')+'</b>.';}
+ else sub='Formacja w głębokim kosmosie (poza planetami).';
+ openPanel('infoPanel',`<div class="title">📡 Cynk wywiadu</div><div class="small">${sub}</div><div class="row"><span>Siła</span><b>${it.desc}</b></div><div class="row"><span>Szacowany łup</span><b>${it.loot}💰</b></div><div class="grid2"><button class="btn danger" onclick="orderIntelAttack(${it.id})">⚔️ Atakuj</button><button class="btn" onclick="removeIntel(${it.id})">🗑️ Usuń cynk</button></div><button class="btn" onclick="closeAllPanels()">Później</button>`);
 }
-function enterPlanetView(id){const p=galaxy[id];if(!p)return;const ov=getOv(p);if(p.owner!=='player'&&ov.owner!=='player'){showToast('Tylko własna planeta ma panel fabryk');openPlanetInfo(p);return;}selectedPlanet=p;view='planet';closeAllPanels();openPlanetPanel();}
+function openBaseInfo(b){
+ if(!b)return;if(state.basesDestroyed[b.id]){showToast('Baza już zniszczona');return;}
+ const types=buildBaseGarrison(b);
+ openPanel('infoPanel',`<div class="title">${b.name} <span class="small">Baza kosmiczna</span></div><div class="small">Rozmiar: ${['Placówka','Stacja','Cytadela','Forteca'][b.size]} • Koordynaty: (${Math.round(b.x)}, ${Math.round(b.y)})</div><div class="row"><span>Garnizon</span><b>${types.length} jednostek</b></div><div class="small">${describeFormation(types)}</div><div class="row"><span>Szacowany łup</span><b>${3000*(b.size+1)}💰</b></div><div class="grid2"><button class="btn danger" onclick="orderBaseAttack(${b.id})">⚔️ Atakuj bazę</button><button class="btn" onclick="closeAllPanels()">Zamknij</button></div>`);
+}
+function enterPlanetView(id){const p=galaxy[id];if(!p)return;if(!isPlayerPlanet(id)){showToast('Tylko własna planeta ma panel fabryk');openPlanetInfo(p);return;}selectedPlanet=p;view='planet';closeAllPanels();openPlanetPanel();}
+function shipReq(t){if(!t)return 1;const c=t.cls||'';if(t.isFighter||t.isBomber)return 1;if(c.indexOf('Korweta')>=0)return 1;if(c.indexOf('Fregata')>=0)return 2;if(c.indexOf('Niszczyciel')>=0)return 3;if(c.indexOf('Krążownik')>=0||c.indexOf('Lotniskowiec')>=0)return 4;if(c.indexOf('Pancernik')>=0||c.indexOf('oblężniczy')>=0)return 5;return 1;}
+function upgradeBuilding(kind){
+ const p=selectedPlanet||galaxy[0],ov=getOv(p),bld=getBuildings(ov),lvl=bld[kind];
+ const max=kind==='shipyard'?5:kind==='radar'?5:6;
+ if(lvl>=max){showToast('Maksymalny poziom');return;}
+ let c,m;if(kind==='shipyard'){c=4000*lvl;m=2000*lvl;}else if(kind==='radar'){c=2500*lvl;m=1200*lvl;}else{c=2000*lvl;m=1000*lvl;}
+ if(state.credits<c||state.materials<m){showToast('Za mało zasobów!');return;}
+ state.credits-=c;state.materials-=m;bld[kind]++;if(kind==='radar')revealNearbyBases();
+ updateTopbar(true);saveGame();openPlanetPanel();showToast('Ulepszono: '+kind);
+}
 function openPlanetPanel(){
- const p=selectedPlanet||galaxy[0],ov=getOv(p);if(!ov.factories)ov.factories={credits:1,materials:1,crew:1};const f=ov.factories;
+ const p=selectedPlanet||galaxy[0],ov=getOv(p);if(!ov.factories)ov.factories={credits:1,materials:1,crew:1};const f=ov.factories,bld=getBuildings(ov),q=getQueue(ov),yard=bld.shipyard,cp=caps();
  let items='';
- for(const id of BUILDABLE){const t=SHIP_TYPES[id];items+=`<div class="shopitem"><div><b>${t.name}</b><div class="small">${t.cls} • ${t.costC}💰 ${t.costM}⛏️ ${t.costCr}👥</div></div><button class="btn primary" onclick="buildShip('${id}')">${(t.isFighter||t.isBomber)?'Kup':'Buduj'}</button></div>`;}
- openPanel('planetPanel',`<div class="title">🪐 ${p.name} — Fabryki i Stocznia <button class="btn" style="padding:4px 8px;font-size:11px" onclick="closeAllPanels()">✕</button></div><div class="small">Poziom fabryk wytwarza zasoby co sekundę.</div><div class="row"><div>💰 Fabryka kredytów (lvl ${f.credits})<div class="small">+${f.credits*2} /s</div></div><button class="btn primary" style="padding:6px 9px;font-size:11px" onclick="upgradeFactory('credits')">Ulepsz (${f.credits*300}💰 ${f.credits*120}⛏️)</button></div><div class="row"><div>⛏️ Kopalnia surowców (lvl ${f.materials})<div class="small">+${(f.materials*1.5).toFixed(1)}/s</div></div><button class="btn primary" style="padding:6px 9px;font-size:11px" onclick="upgradeFactory('materials')">Ulepsz (${f.materials*220}💰 ${f.materials*160}⛏️)</button></div><div class="row"><div>👥 Koszary (lvl ${f.crew})<div class="small">+${f.crew}/s</div></div><button class="btn primary" style="padding:6px 9px;font-size:11px" onclick="upgradeFactory('crew')">Ulepsz (${f.crew*180}💰 ${f.crew*90}⛏️)</button></div><div class="title" style="margin-top:4px">🏗️ Stocznia</div><div class="small">Kupiony statek trafia do aktywnej floty (myśliwce/bombowce do garażu).</div><div style="display:flex;flex-direction:column;gap:5px;max-height:30vh;overflow-y:auto">${items}</div>`);
+ for(const id of BUILDABLE){
+  const t=SHIP_TYPES[id],req=shipReq(t),locked=req>yard;
+  items+=`<div class="shopitem"><div><b>${t.name}</b><div class="small">${t.cls} • ${t.costC}💰 ${t.costM}⛏️ ${t.costCr}👥${(t.isFighter||t.isBomber)?' • natychmiast':' • kolejka'}</div></div>${locked?`<button class="btn" disabled>Stocznia ${req}</button>`:`<button class="btn primary" onclick="buildShip('${id}')">${(t.isFighter||t.isBomber)?'Kup':'Buduj'}</button>`}</div>`;
+ }
+ const syCost=bld.shipyard<5?`${4000*bld.shipyard}💰 ${2000*bld.shipyard}⛏️`:'MAX';
+ const rdCost=bld.radar<5?`${2500*bld.radar}💰 ${1200*bld.radar}⛏️`:'MAX';
+ const stCost=bld.storage<6?`${2000*bld.storage}💰 ${1000*bld.storage}⛏️`:'MAX';
+ openPanel('planetPanel',`<div class="title">🪐 ${p.name} — Baza <button class="btn" style="padding:4px 8px;font-size:11px" onclick="closeAllPanels()">✕</button></div>
+ <div class="small">Magazyn: 💰 ${fmt(state.credits)}/${fmt(cp.c)} • ⛏️ ${fmt(state.materials)}/${fmt(cp.m)} • 👥 ${fmt(state.crew)}/${fmt(cp.cr)}</div>
+ <div class="row"><div>🏗️ Stocznia (lvl ${bld.shipyard}/5)<div class="small">Odblokowuje większe statki</div></div><button class="btn primary" style="padding:6px 9px;font-size:11px" onclick="upgradeBuilding('shipyard')">${syCost}</button></div>
+ <div class="row"><div>📶 Radar (lvl ${bld.radar}/5)<div class="small">Lepsze cynki, wykrywa bazy</div></div><button class="btn primary" style="padding:6px 9px;font-size:11px" onclick="upgradeBuilding('radar')">${rdCost}</button></div>
+ <div class="row"><div>📦 Magazyn (lvl ${bld.storage}/6)<div class="small">Zwiększa pojemność</div></div><button class="btn primary" style="padding:6px 9px;font-size:11px" onclick="upgradeBuilding('storage')">${stCost}</button></div>
+ <div class="row"><div>💰 Fabryka kredytów (lvl ${f.credits})<div class="small">+${f.credits*2}/s</div></div><button class="btn primary" style="padding:6px 9px;font-size:11px" onclick="upgradeFactory('credits')">Ulepsz (${f.credits*300}💰 ${f.credits*120}⛏️)</button></div>
+ <div class="row"><div>⛏️ Kopalnia surowców (lvl ${f.materials})<div class="small">+${(f.materials*1.5).toFixed(1)}/s</div></div><button class="btn primary" style="padding:6px 9px;font-size:11px" onclick="upgradeFactory('materials')">Ulepsz (${f.materials*220}💰 ${f.materials*160}⛏️)</button></div>
+ <div class="row"><div>👥 Koszary (lvl ${f.crew})<div class="small">+${f.crew}/s</div></div><button class="btn primary" style="padding:6px 9px;font-size:11px" onclick="upgradeFactory('crew')">Ulepsz (${f.crew*180}💰 ${f.crew*90}⛏️)</button></div>
+ <div class="title" style="margin-top:4px">⏳ Kolejka produkcji</div>
+ <div id="queueBox"></div>
+ <div class="title" style="margin-top:4px">🏗️ Stocznia</div>
+ <div class="small">Statki większe budują się w kolejce. Myśliwce/bombowce trafiają od razu do garażu aktywnej floty.</div>
+ <div style="display:flex;flex-direction:column;gap:5px;max-height:32vh;overflow-y:auto">${items}</div>`);
+ updateQueueBox();
+}
+function updateQueueBox(){
+ const el=document.getElementById('queueBox');if(!el)return;
+ const p=selectedPlanet||galaxy[0],ov=getOv(p),q=getQueue(ov);
+ if(!q.length){el.innerHTML='<div class="small">Brak zadań w kolejce.</div>';return;}
+ let h='';
+ q.forEach((it,i)=>{const t=SHIP_TYPES[it.type],prog=clamp(1-it.left/it.total,0,1);h+=`<div class="row" style="padding:6px"><div style="flex:1"><b>${t?t.name:'?'}</b><div class="bar"><div style="width:${prog*100}%"></div></div><div class="small">${Math.max(0,it.left).toFixed(1)}s</div></div><button class="btn danger" style="padding:4px 7px;font-size:10px" onclick="cancelQueue(${p.id},${i})">✕</button></div>`;});
+ el.innerHTML=h;
+}
+function cancelQueue(pid,idx){
+ const p=galaxy[pid],ov=getOv(p),q=getQueue(ov),it=q[idx];if(!it)return;
+ state.credits+=Math.floor((it.c||0)*0.7);state.materials+=Math.floor((it.m||0)*0.7);state.crew+=Math.floor((it.cr||0)*0.7);
+ q.splice(idx,1);updateTopbar(true);saveGame();openPlanetPanel();showToast('Anulowano produkcję (zwrot 70%)');
 }
 function upgradeFactory(kind){
  const p=selectedPlanet||galaxy[0],f=getOv(p).factories,lvl=f[kind];
@@ -439,17 +530,31 @@ function upgradeFactory(kind){
 }
 function buildShip(id){
  const t=SHIP_TYPES[id];if(!t)return;
+ const p=selectedPlanet||galaxy[0],ov=getOv(p),bld=getBuildings(ov);
+ const req=shipReq(t);if(req>bld.shipyard){showToast('Wymaga stoczni poziom '+req);return;}
  if(state.credits<t.costC||state.materials<t.costM||state.crew<(t.costCr||0)){showToast('Za mało zasobów!');return;}
- const fleet=getActiveFleet();if(!fleet){showToast('Brak aktywnej floty!');return;}
- state.credits-=t.costC;state.materials-=t.costM;state.crew-=(t.costCr||0);
  if(t.isFighter||t.isBomber){
+  const fleet=getActiveFleet();if(!fleet){showToast('Brak aktywnej floty!');return;}
+  state.credits-=t.costC;state.materials-=t.costM;state.crew-=(t.costCr||0);
   const host=fleet.ships.find(s=>{const st=SHIP_TYPES[s.type];return st&&st.hangar&&((s.hangarFighters||0)+(s.hangarBombers||0))<st.hangar;});
   if(!host){state.credits+=t.costC;state.materials+=t.costM;state.crew+=(t.costCr||0);showToast('Brak miejsca w garażach!');return;}
   if(t.isFighter)host.hangarFighters=(host.hangarFighters||0)+1;else host.hangarBombers=(host.hangarBombers||0)+1;
   showToast('Dodano '+t.name+' do garażu '+host.name);
- }else{const ns=makeShip(id);addShipToFleet(fleet,ns);showToast('Zbudowano '+t.name+'!');}
- updateTopbar(true);saveGame();
- if(document.getElementById('planetPanel').style.display==='flex')openPlanetPanel();
+  updateTopbar(true);saveGame();openPlanetPanel();return;
+ }
+ const q=getQueue(ov);if(q.length>=6){showToast('Kolejka produkcji pełna (max 6)');return;}
+ state.credits-=t.costC;state.materials-=t.costM;state.crew-=(t.costCr||0);
+ const total=clamp(Math.round(3+t.costC/1200+t.hp/2500-(bld.shipyard-1)*0.8),3,45);
+ q.push({type:id,left:total,total,c:t.costC,m:t.costM,cr:t.costCr||0});
+ updateTopbar(true);saveGame();openPlanetPanel();showToast('Dodano do kolejki: '+t.name+' ('+total+'s)');
+}
+function deliverShipToPlanet(pid,typeId){
+ const p=galaxy[pid],ty=SHIP_TYPES[typeId];if(!p||!ty)return;
+ let fleet=state.fleets.find(f=>f.posPlanet===pid&&f.ships.length>0&&f.id===state.activeFleetId)||state.fleets.find(f=>f.posPlanet===pid&&f.ships.length>0);
+ if(!fleet){if(state.fleets.length<8){const id=state.nextFleetId++;fleet={id,name:'Rezerwa '+p.name,ships:[],posPlanet:pid,sel:false};state.fleets.push(fleet);}else fleet=getActiveFleet();}
+ if(!fleet){showToast('Brak floty do odbioru statku!');return;}
+ const ns=makeShip(typeId);if(!ns)return;addShipToFleet(fleet,ns);
+ showToast('Ukończono: '+ty.name+' → '+fleet.name);updateTopbar(true);saveGame();
 }
 function openFleetShipInfo(sh){
  const t=SHIP_TYPES[sh.type];const f=getActiveFleet();const atPlayer=f&&isPlayerPlanet(f.posPlanet);
@@ -464,28 +569,26 @@ function openFleetManager(){
  state.fleets.forEach(fl=>{flHtml+=`<div class="row" style="padding:5px"><button class="btn ${fl.id===state.activeFleetId?'primary':''}" style="padding:5px 8px;font-size:11px" onclick="switchFleet(${fl.id})">${fl.name} (${fl.ships.length})</button><button class="btn ${fl.sel?'success':''}" style="padding:5px 8px;font-size:11px" onclick="toggleFleetSel(${fl.id})">${fl.sel?'☑ do wysłania':'☐ wybór'}</button></div>`;});
  let shipHtml='';
  f.ships.forEach(sh=>{const t=SHIP_TYPES[sh.type];shipHtml+=`<div class="shopitem"><div><b>${sh.name}${sh.repairing?' 🔧':''}</b><div class="small">${t.cls} • HP ${Math.ceil(sh.hp)}/${sh.maxHp}${t.hangar?` • ✈️${sh.hangarFighters||0}/${t.hangar}`:''}${sh.repairing?' • w naprawie':''}</div></div><button class="btn" onclick="transferShipPrompt(${sh.uid})">Przenieś</button></div>`;});
- openPanel('fleetPanel',`<div class="title">🚀 ${f.name} — Zarządzanie <button class="btn" style="padding:4px 8px;font-size:11px" onclick="closeAllPanels()">✕</button></div><div class="small">Zaznacz kilka flot (☑), aby wysłać je razem z planety/mapa. Aktywna flota jest widoczna w widoku Floty. Flota ze statkiem w naprawie nie może wylecieć.</div>${flHtml}<div class="grid2"><button class="btn success" onclick="createNewFleet()">➕ Nowa flota</button><button class="btn danger" onclick="splitFleet()">✂️ Podziel / przenieś</button></div><button class="btn" onclick="resetGame()">🔄 Nowa gra (reset zapisu)</button><div class="title" style="font-size:12px">Statki we flocie (${f.ships.length})</div><div style="display:flex;flex-direction:column;gap:5px;max-height:28vh;overflow-y:auto">${shipHtml}</div>`);
+ openPanel('fleetPanel',`<div class="title">🚀 ${f.name} — Zarządzanie <button class="btn" style="padding:4px 8px;font-size:11px" onclick="closeAllPanels()">✕</button></div><div class="small">Zaznacz kilka flot (☑), aby wysłać je razem. Flota ze statkiem w naprawie nie może wylecieć.</div>${flHtml}<div class="grid2"><button class="btn success" onclick="createNewFleet()">➕ Nowa flota</button><button class="btn danger" onclick="splitFleet()">✂️ Podziel / przenieś</button></div><button class="btn" onclick="resetGame()">🔄 Nowa gra (reset zapisu)</button><div class="title" style="font-size:12px">Statki we flocie (${f.ships.length})</div><div style="display:flex;flex-direction:column;gap:5px;max-height:28vh;overflow-y:auto">${shipHtml}</div>`);
 }
 function switchFleet(id){state.activeFleetId=id;fleetSelectedUid=null;cf={x:0,y:0,z:.75,rot:0};updateTopbar(true);openFleetManager();saveGame();}
 function toggleFleetSel(id){const fl=state.fleets.find(f=>f.id===id);if(!fl)return;fl.sel=!fl.sel;openFleetManager();saveGame();}
 function createNewFleet(){
- if(state.fleets.length>=6){showToast('Maksymalnie 6 flot');return;}
+ if(state.fleets.length>=8){showToast('Maksymalnie 8 flot');return;}
  const id=state.nextFleetId++,cur=getActiveFleet();
  state.fleets.push({id,name:'Flota '+id,ships:[],posPlanet:cur.posPlanet,sel:false});
  state.activeFleetId=id;updateTopbar(true);openFleetManager();saveGame();showToast('Utworzono Flota '+id);
 }
 function splitFleet(){
  const cur=getActiveFleet();if(cur.ships.length<=1){showToast('Masz tylko 1 statek w tej flocie');return;}
- if(state.fleets.length>=6){showToast('Maksymalnie 6 flot');return;}
- const last=cur.ships[cur.ships.length-1];
- if(last&&last.repairing){showToast('Statek w naprawie – nie można podzielić');return;}
+ if(state.fleets.length>=8){showToast('Maksymalnie 8 flot');return;}
+ const last=cur.ships[cur.ships.length-1];if(last&&last.repairing){showToast('Statek w naprawie – nie można podzielić');return;}
  const prevId=cur.id;createNewFleet();const created=getActiveFleet(),prev=state.fleets.find(f=>f.id===prevId);
  const sh=prev.ships.pop();if(sh){sh.fx=0;sh.fy=0;created.ships.push(sh);}
  openFleetManager();saveGame();showToast('Podzielono flotę.');
 }
 function transferShipPrompt(uid){
- const cur=getActiveFleet();
- const sh=cur.ships.find(s=>s.uid===uid);
+ const cur=getActiveFleet(),sh=cur.ships.find(s=>s.uid===uid);
  if(sh&&sh.repairing){showToast('Statek w naprawie – nie można przenieść');return;}
  const others=state.fleets.filter(f=>f.id!==cur.id);
  if(!others.length){showToast('Najpierw utwórz drugą flotę!');return;}
@@ -495,39 +598,47 @@ function transferShipPrompt(uid){
 }
 function resetGame(){showModal('Nowa gra','Na pewno usunąć cały postęp?',[{label:'Tak, reset',cls:'danger',fn:()=>{localStorage.removeItem(SAVE_KEY);initNewGame();showToast('Rozpoczęto nową rebelię!');}},{label:'Anuluj',cls:'',fn:()=>{}}]);}
 
-/* ===== FORMACJE WROGA / CYNKI ===== */
+/* ===== FORMACJE WROGA / CYNKI / BAZY ===== */
 function enemyType(cls,tier,r){const arr=ENEMY_POOL[cls];const max=Math.min(arr.length-1,tier===0?1:tier===1?3:5);return arr[Math.floor(r()*(max+1))];}
 function describeFormation(types){const m={};types.forEach(id=>{const c=SHIP_TYPES[id]?SHIP_TYPES[id].cls:'?';m[c]=(m[c]||0)+1;});return Object.entries(m).map(([c,n])=>n+'× '+c).join(', ');}
 function buildFormation(r,tier){
  const list=[];
- if(tier===0){
-  list.push(enemyType('corvette',tier,r));if(r()>.35)list.push(enemyType('corvette',tier,r));
-  list.push(enemyType('fighter',tier,r),enemyType('fighter',tier,r));if(r()>.7)list.push(enemyType('bomber',tier,r));
- }else if(tier===1){
-  list.push(enemyType('frigate',tier,r));
-  list.push(enemyType('corvette',tier,r),enemyType('corvette',tier,r));
-  for(let i=0;i<3;i++)if(r()>.2)list.push(enemyType(r()>.75?'bomber':'fighter',tier,r));
-  if(r()>.7)list.push(enemyType('frigate',tier,r));
- }else{
-  list.push(enemyType('destroyer',tier,r));
-  list.push(enemyType('frigate',tier,r),enemyType('frigate',tier,r));
-  list.push(enemyType('corvette',tier,r),enemyType('corvette',tier,r));
-  for(let i=0;i<4;i++)list.push(enemyType(r()>.7?'bomber':'fighter',tier,r));
-  if(r()>.65)list.push(enemyType('destroyer',tier,r));
-  if(r()>.8)list.push(enemyType('cruiser',tier,r));
-  if(r()>.88)list.push(enemyType('carrier',tier,r));
-  if(r()>.94)list.push(ENEMY_UNIQ[Math.floor(r()*ENEMY_UNIQ.length)]);
- }
+ if(tier===0){list.push(enemyType('corvette',tier,r));if(r()>.35)list.push(enemyType('corvette',tier,r));list.push(enemyType('fighter',tier,r),enemyType('fighter',tier,r));if(r()>.7)list.push(enemyType('bomber',tier,r));}
+ else if(tier===1){list.push(enemyType('frigate',tier,r));list.push(enemyType('corvette',tier,r),enemyType('corvette',tier,r));for(let i=0;i<3;i++)if(r()>.2)list.push(enemyType(r()>.75?'bomber':'fighter',tier,r));if(r()>.7)list.push(enemyType('frigate',tier,r));}
+ else{list.push(enemyType('destroyer',tier,r));list.push(enemyType('frigate',tier,r),enemyType('frigate',tier,r));list.push(enemyType('corvette',tier,r),enemyType('corvette',tier,r));for(let i=0;i<4;i++)list.push(enemyType(r()>.7?'bomber':'fighter',tier,r));if(r()>.65)list.push(enemyType('destroyer',tier,r));if(r()>.8)list.push(enemyType('cruiser',tier,r));if(r()>.88)list.push(enemyType('carrier',tier,r));if(r()>.94)list.push(ENEMY_UNIQ[Math.floor(r()*ENEMY_UNIQ.length)]);}
+ return list;
+}
+function buildBaseGarrison(base){
+ const typeId=BASE_UNITS[base.size],r=rand(base.garrisonSeed||base.id*131+7),tier=base.size===0?0:base.size===1?1:2;
+ const list=[typeId,...buildFormation(r,tier)];
+ if(base.size>=2)list.push(...buildFormation(r,tier));
  return list;
 }
 function generateGarrison(p){const dist=Math.hypot(p.x,p.y),tier=dist<1800?0:dist<3600?1:2;return buildFormation(rand(p.garrisonSeed||p.id*997+1),tier);}
 function spawnIntel(){
- const p=galaxy[1+Math.floor(Math.random()*(galaxy.length-1))];if(!p||p.id===0)return;
- const dist=Math.hypot(p.x,p.y),tier=dist<1500?0:dist<3200?1:2;
- const types=buildFormation(Math.random,tier);
- const loot=Math.floor(types.reduce((a,id)=>a+(SHIP_TYPES[id]?SHIP_TYPES[id].hp:100),0)*.12)+200;
- state.intel.push({id:intelUid++,planetId:p.id,x:p.x+(Math.random()-.5)*80,y:p.y+(Math.random()-.5)*80,desc:describeFormation(types),shipTypes:types,loot});
- document.getElementById('mapDot').style.display='block';showToast('📡 Nowy cynk wywiadu na mapie!');
+ const radar=maxRadarLevel(),deepChance=Math.min(.7,.32+radar*.07);
+ let it=null;
+ if(Math.random()<deepChance){
+  const alive=bases.filter(b=>!state.basesDestroyed[b.id]);
+  const unseen=alive.filter(b=>!state.basesSeen[b.id]);
+  if(alive.length&&Math.random()<.45){
+   const base=(unseen.length&&Math.random()<.7)?unseen[Math.floor(Math.random()*unseen.length)]:alive[Math.floor(Math.random()*alive.length)];
+   state.basesSeen[base.id]=true;
+   const types=buildBaseGarrison(base);
+   it={id:intelUid++,kind:'base',baseId:base.id,x:base.x,y:base.y,desc:'Baza: '+base.name+' — '+describeFormation(types),shipTypes:types,loot:3000*(base.size+1),planetId:null};
+  }else{
+   const ang=Math.random()*Math.PI*2,dist=500+Math.random()*4300,x=Math.cos(ang)*dist,y=Math.sin(ang)*dist;
+   const tier=dist<1600?0:dist<3200?1:2,types=buildFormation(Math.random,tier);
+   const loot=Math.floor(types.reduce((a,id)=>a+(SHIP_TYPES[id]?SHIP_TYPES[id].hp:100),0)*.12)+250;
+   it={id:intelUid++,kind:'deep',planetId:null,x,y,desc:'Głęboki kosmos: '+describeFormation(types),shipTypes:types,loot};
+  }
+ }else{
+  const p=galaxy[1+Math.floor(Math.random()*(galaxy.length-1))];if(!p||p.id===0)return;
+  const dist=Math.hypot(p.x,p.y),tier=dist<1500?0:dist<3200?1:2,types=buildFormation(Math.random,tier);
+  const loot=Math.floor(types.reduce((a,id)=>a+(SHIP_TYPES[id]?SHIP_TYPES[id].hp:100),0)*.12)+200;
+  it={id:intelUid++,kind:'planet',planetId:p.id,x:p.x+(Math.random()-.5)*80,y:p.y+(Math.random()-.5)*80,desc:describeFormation(types),shipTypes:types,loot};
+ }
+ state.intel.push(it);document.getElementById('mapDot').style.display='block';showToast('📡 Nowy cynk wywiadu na mapie!');
 }
 
 /* ===== PODRÓŻ ===== */
@@ -546,28 +657,49 @@ function orderIntelAttack(id){
  if(travel||combat){showToast('Najpierw zakończ obecną akcję!');return;}
  const it=state.intel.find(i=>i.id===id);if(!it)return;
  const ids=getSendFleetIds();if(ids===null)return;if(!ids.length){showToast('Brak statków do wysłania!');return;}
- const target=galaxy[it.planetId];state.activeFleetId=ids[0];
- const f0=state.fleets.find(f=>f.id===ids[0]),from=galaxy[f0.posPlanet]||galaxy[0];
- const dist=Math.hypot(target.x-from.x,target.y-from.y),total=Math.max(1.2,Math.min(4,1+dist/4200));
+ const f0=state.fleets.find(f=>f.id===ids[0]),kind=it.kind||'planet';
+ let tx,ty,planetId=null,baseId=null;
+ if(kind==='planet'){const p=galaxy[it.planetId];tx=p.x;ty=p.y;planetId=it.planetId;}
+ else if(kind==='base'){const b=bases[it.baseId];tx=b.x;ty=b.y;baseId=it.baseId;}
+ else{tx=it.x;ty=it.y;}
+ const from=galaxy[f0.posPlanet]||galaxy[0],dist=Math.hypot(tx-from.x,ty-from.y),total=Math.max(1.2,Math.min(4.5,1+dist/4200));
+ state.activeFleetId=ids[0];
  state.intel=state.intel.filter(i=>i.id!==id);if(!state.intel.length)document.getElementById('mapDot').style.display='none';
- travel={targetId:it.planetId,fleetIds:ids,t:0,total,mode:'intel',enemyTypes:it.shipTypes.slice()};
- closeAllPanels();view='map';cam.x=target.x;cam.y=target.y;mapVisited=true;
- const tb=document.getElementById('travelBar');tb.innerHTML='Atak na formację ('+ids.length+' fl.)... <b id="travelSec">0</b>s';tb.style.display='block';
+ travel={mode:'intel',intelKind:kind,planetId,baseId,enemyTypes:it.shipTypes.slice(),fleetIds:ids,t:0,total};
+ closeAllPanels();view='map';cam.x=tx;cam.y=ty;mapVisited=true;
+ const tb=document.getElementById('travelBar');tb.innerHTML='Atak ('+ids.length+' fl.)... <b id="travelSec">0</b>s';tb.style.display='block';
  updateTopbar(true);showToast('Flota leci do celu...');
+}
+function orderBaseAttack(baseId){
+ if(travel||combat){showToast('Najpierw zakończ obecną akcję!');return;}
+ const b=bases[baseId];if(!b||state.basesDestroyed[b.id]){showToast('Baza już zniszczona');return;}
+ const ids=getSendFleetIds();if(ids===null)return;if(!ids.length){showToast('Brak statków do wysłania!');return;}
+ const f0=state.fleets.find(f=>f.id===ids[0]),from=galaxy[f0.posPlanet]||galaxy[0];
+ const dist=Math.hypot(b.x-from.x,b.y-from.y),total=Math.max(1.2,Math.min(4.5,1+dist/4200));
+ state.activeFleetId=ids[0];
+ travel={mode:'base',baseId:baseId,fleetIds:ids,t:0,total};
+ closeAllPanels();view='map';cam.x=b.x;cam.y=b.y;mapVisited=true;
+ const tb=document.getElementById('travelBar');tb.innerHTML='Atak na bazę ('+ids.length+' fl.)... <b id="travelSec">0</b>s';tb.style.display='block';
+ updateTopbar(true);showToast('Flota leci do bazy...');
 }
 function updateTravel(dt){
  if(!travel)return;travel.t+=dt;
  const left=Math.max(0,travel.total-travel.t);const el=document.getElementById('travelSec');if(el)el.textContent=left.toFixed(1);
  if(travel.t<travel.total)return;
  const tr=travel;travel=null;document.getElementById('travelBar').style.display='none';
+ if(tr.mode==='intel'){
+  if(tr.intelKind==='base'){const b=bases[tr.baseId];if(!b||state.basesDestroyed[b.id]){showToast('Baza już nie istnieje');return;}startBaseCombat(tr.fleetIds,tr.baseId);return;}
+  if(tr.intelKind==='planet'){const tgt=galaxy[tr.planetId];if(tgt){discover(tgt);const fls=tr.fleetIds.map(id=>state.fleets.find(f=>f.id===id)).filter(Boolean);fls.forEach(f=>f.posPlanet=tr.planetId);}startCombat(tr.fleetIds,tr.enemyTypes,tgt||null,true);return;}
+  startCombat(tr.fleetIds,tr.enemyTypes,null,true);return;
+ }
+ if(tr.mode==='base'){const b=bases[tr.baseId];if(!b||state.basesDestroyed[b.id]){showToast('Baza już nie istnieje');return;}startBaseCombat(tr.fleetIds,tr.baseId);return;}
  const tgt=galaxy[tr.targetId];discover(tgt);
- if(tr.mode==='intel'){startCombat(tr.fleetIds,tr.enemyTypes,tgt,true);return;}
  const fleets=tr.fleetIds.map(id=>state.fleets.find(f=>f.id===id)).filter(Boolean);
  fleets.forEach(f=>f.posPlanet=tr.targetId);
  const ov=getOv(tgt);let msg='Dotarłeś do '+tgt.name+'.';
  if(tgt.owner==='enemy'&&!ov.cleared){const types=generateGarrison(tgt);startCombat(tr.fleetIds,types,tgt,false);return;}
  if(tgt.owner==='enemy'&&ov.cleared&&!ov.salvaged){ov.salvaged=true;state.credits+=300;state.materials+=150;msg+=' Złom: +300💰 +150⛏️';}
- if(tgt.owner==='neutral'&&!ov.looted){ov.looted=true;state.credits+=120;state.materials+=80;state.crew+=15;msg+=' Zebrano: +120💰 +80⛏️ +15👥';}
+ if(tgt.owner==='neutral'&&ov.owner!=='player'&&!ov.looted){ov.looted=true;state.credits+=120;state.materials+=80;state.crew+=15;msg+=' Zebrano: +120💰 +80⛏️ +15👥';}
  updateTopbar(true);selectedPlanet=tgt;view='map';openPlanetInfo(tgt);saveGame();showToast(msg);
 }
 
@@ -578,35 +710,30 @@ function spawnUnit(parent,typeId,side){
  f.side=side;f.x=parent.x+(Math.random()-.5)*40;f.y=parent.y+(Math.random()-.5)*40;f.angle=parent.angle;f.parentUid=parent.uid;f.isFighterUnit=true;f.orderTarget=null;f.moveTo=null;
  combat.fighters.push(f);return f;
 }
-function startCombat(fleetIds,enemyTypes,planet,fromIntel){
+function startCombat(fleetIds,enemyTypes,planet,fromIntel,baseId){
  const fleets=state.fleets.filter(f=>fleetIds.includes(f.id)&&f.ships.length);
  if(!fleets.length){showToast('Brak floty do walki!');return;}
  const player=[],nF=fleets.length;
- fleets.forEach((f,fi)=>{
-  f.ships.forEach((s,i)=>{
-   const ty=SHIP_TYPES[s.type];if(!ty)return;
-   let px=-240+(s.fx||0)*.28,py=(s.fy||0)*.28+(fi-(nF-1)/2)*120;
-   px=clamp(px,-420,-60);py=clamp(py,-210,210);
-   player.push({uid:s.uid,type:s.type,name:s.name,hp:s.hp,maxHp:s.maxHp,shield:s.shield,maxShield:s.maxShield,x:px,y:py,angle:0,turretAngles:Array(ty.turrets||0).fill(0),cooldown:Math.random()*.5,hangarFighters:s.hangarFighters||0,hangarBombers:s.hangarBombers||0,side:'player',fleetId:f.id,orderTarget:null,moveTo:null,captured:!!s.captured});
-  });
- });
+ fleets.forEach((f,fi)=>{f.ships.forEach((s,i)=>{const ty=SHIP_TYPES[s.type];if(!ty)return;let px=-240+(s.fx||0)*.28,py=(s.fy||0)*.28+(fi-(nF-1)/2)*120;px=clamp(px,-420,-60);py=clamp(py,-210,210);player.push({uid:s.uid,type:s.type,name:s.name,hp:s.hp,maxHp:s.maxHp,shield:s.shield,maxShield:s.maxShield,x:px,y:py,angle:0,turretAngles:Array(ty.turrets||0).fill(0),cooldown:Math.random()*.5,hangarFighters:s.hangarFighters||0,hangarBombers:s.hangarBombers||0,side:'player',fleetId:f.id,orderTarget:null,moveTo:null,captured:!!s.captured});});});
  const enemy=enemyTypes.map((tyId,i)=>{
   const ty=SHIP_TYPES[tyId];if(!ty)return null;const s=makeShip(tyId);if(!s)return null;
   s.side='enemy';let ex=130+(i%3)*55,ey=-110+Math.floor(i/3)*70+(Math.random()-.5)*10;
+  if(ty.isBase){ex=300;ey=0;}
   s.x=clamp(ex,60,420);s.y=clamp(ey,-210,210);s.angle=Math.PI;s.turretAngles=Array(ty.turrets||0).fill(0);s.cooldown=Math.random()*.8;s.orderTarget=null;s.moveTo=null;
   if(ty.carrier){s.hangarFighters=8;s.hangarBombers=4;}
   return s;
  }).filter(Boolean);
- combat={fleetIds:fleets.map(f=>f.id),planet,fromIntel:!!fromIntel,player,enemy,fighters:[],projectiles:[],particles:[],focus:null,selected:null,offered:false,declined:false,paused:false,initialEnemyHp:Math.max(1,enemy.reduce((a,s)=>a+s.hp+(s.shield||0),0)),t:0,carrierTimer:6};
+ combat={fleetIds:fleets.map(f=>f.id),planet,fromIntel:!!fromIntel,baseId:baseId||null,player,enemy,fighters:[],projectiles:[],particles:[],focus:null,selected:null,offered:false,declined:false,paused:false,initialEnemyHp:Math.max(1,enemy.reduce((a,s)=>a+s.hp+(s.shield||0),0)),t:0,carrierTimer:6};
  enemy.forEach(e=>{const ty=SHIP_TYPES[e.type];if(ty.carrier){for(let k=0;k<4;k++)spawnUnit(e,k%2?EN_B:EN_F,'enemy');}});
  view='combat';closeAllPanels();document.getElementById('combatHud').style.display='flex';showToast('Walka rozpoczęta!');
 }
+function startBaseCombat(fleetIds,baseId){
+ const b=bases[baseId];if(!b||state.basesDestroyed[b.id])return;
+ const types=buildBaseGarrison(b);startCombat(fleetIds,types,null,true,baseId);
+}
 function launchUnit(typeId,field,isBomber){
  if(!combat)return;let launched=0;
- for(const s of combat.player){
-  if(s.hp<=0)continue;const t=SHIP_TYPES[s.type];if(!t||!t.hangar)continue;
-  while((s[field]||0)>0&&launched<12){s[field]--;spawnUnit(s,typeId,'player');launched++;}
- }
+ for(const s of combat.player){if(s.hp<=0)continue;const t=SHIP_TYPES[s.type];if(!t||!t.hangar)continue;while((s[field]||0)>0&&launched<12){s[field]--;spawnUnit(s,typeId,'player');launched++;}}
  if(launched>0)showToast('Wysłano '+launched+' '+(isBomber?'bombowców':'myśliwców')+'!');else showToast(isBomber?'Brak bombowców w garażach!':'Brak myśliwców w garażach!');
 }
 function launchFighters(){launchUnit(OWN_F,'hangarFighters',false);}
@@ -615,19 +742,15 @@ function retreatCombat(){if(combat)finishCombat('retreat');}
 function finishCombat(outcome,captured){
  if(!combat)return;const c=combat;combat=null;document.getElementById('combatHud').style.display='none';
  const partFleets=state.fleets.filter(f=>c.fleetIds.includes(f.id));
- partFleets.forEach(f=>{
-  const surv={};c.player.filter(s=>s.hp>0&&s.fleetId===f.id).forEach(s=>surv[s.uid]=s);
-  f.ships=f.ships.filter(o=>surv[o.uid]).map(o=>{const s=surv[o.uid];o.hp=Math.max(1,Math.round(s.hp));o.shield=Math.max(0,Math.round(s.shield));o.hangarFighters=s.hangarFighters||0;o.hangarBombers=s.hangarBombers||0;return o;});
- });
+ partFleets.forEach(f=>{const surv={};c.player.filter(s=>s.hp>0&&s.fleetId===f.id).forEach(s=>surv[s.uid]=s);f.ships=f.ships.filter(o=>surv[o.uid]).map(o=>{const s=surv[o.uid];o.hp=Math.max(1,Math.round(s.hp));o.shield=Math.max(0,Math.round(s.shield));o.hangarFighters=s.hangarFighters||0;o.hangarBombers=s.hangarBombers||0;return o;});});
  if(outcome==='victory'){
   const rc=400+Math.floor(c.initialEnemyHp*.05),rm=120+Math.floor(c.initialEnemyHp*.02),rr=15+Math.floor(c.initialEnemyHp*.0025);
   state.credits+=rc;state.materials+=rm;state.crew+=rr;state.kills+=c.enemy.length;
   if(c.planet){const ov=getOv(c.planet);ov.discovered=true;if(!c.fromIntel&&c.planet.owner==='enemy')ov.cleared=true;}
-  if(captured&&captured.length){
-   const tf=partFleets.find(f=>f.ships.length)||state.fleets.find(f=>f.ships.length);
-   if(tf)captured.forEach(tyId=>{const ty=SHIP_TYPES[tyId];if(!ty)return;const ns=makeShip(tyId);ns.name='Przejęty '+ty.name;ns.hp=Math.max(20,Math.floor(ty.hp*.5));ns.maxHp=ty.hp;ns.shield=0;ns.maxShield=ty.shield||0;ns.captured=true;addShipToFleet(tf,ns);state.captured++;});
-  }
-  showToast('Zwycięstwo! +'+rc+'💰 +'+rm+'⛏️ +'+rr+'👥');
+  if(captured&&captured.length){const tf=partFleets.find(f=>f.ships.length)||state.fleets.find(f=>f.ships.length);if(tf)captured.forEach(tyId=>{const ty=SHIP_TYPES[tyId];if(!ty)return;const ns=makeShip(tyId);ns.name='Przejęty '+ty.name;ns.hp=Math.max(20,Math.floor(ty.hp*.5));ns.maxHp=ty.hp;ns.shield=0;ns.maxShield=ty.shield||0;ns.captured=true;addShipToFleet(tf,ns);state.captured++;});}
+  let msg='Zwycięstwo! +'+rc+'💰 +'+rm+'⛏️ +'+rr+'👥';
+  if(c.baseId!=null){const b=bases[c.baseId];if(b&&!state.basesDestroyed[b.id]){state.basesDestroyed[b.id]=true;const mult=b.size+1,bc=3000*mult,bm=1500*mult,br=200*mult;state.credits+=bc;state.materials+=bm;state.crew+=br;state.intel=state.intel.filter(i=>!(i.kind==='base'&&i.baseId===b.id));msg='Baza '+b.name+' zniszczona! +'+bc+'💰 +'+bm+'⛏️ +'+br+'👥';}}
+  showToast(msg);
  }else if(outcome==='retreat'){showToast('Flota wycofana z pola walki.');}
  state.fleets=state.fleets.filter(f=>f.ships.length>0);
  if(!state.fleets.length){view='fleet';updateTopbar(true);showModal('Koniec Rebelii','Cała twoja flota została zniszczona. Hegemonia Kethar zaprowadziła porządek w galaktyce... na razie.',[{label:'Nowa rebelia',cls:'primary',fn:()=>{localStorage.removeItem(SAVE_KEY);initNewGame();}}]);return;}
@@ -641,15 +764,8 @@ function updateCombat(dt){
  if(eMain.length===0&&eF.length===0){finishCombat('victory');return;}
  if(pMain.length===0&&pF.length===0){finishCombat('defeat');return;}
  if(!c.offered&&!c.declined&&eMain.length>0&&pMain.length>0){
-  const ePow=eMain.reduce((a,s)=>a+s.hp+(s.shield||0),0);
-  const pPow=pMain.concat(pF).reduce((a,s)=>a+s.hp+(s.shield||0),0);
-  if(ePow<c.initialEnemyHp*.28&&pPow>ePow*1.5&&eMain.length<=8){
-   c.offered=true;c.paused=true;const captured=eMain.map(s=>s.type);
-   showModal('Wróg proponuje kapitulację!','Dowódca Hegemonii widzi, że przegrał. Możesz przejąć '+captured.length+' ocalałych statków wroga albo walczyć dalej.',[
-    {label:'Przyjmij kapitulację',cls:'success',fn:()=>{c.paused=false;finishCombat('victory',captured);}},
-    {label:'Odrzuć — walcz do końca',cls:'danger',fn:()=>{c.declined=true;c.paused=false;}}
-   ]);return;
-  }
+  const ePow=eMain.reduce((a,s)=>a+s.hp+(s.shield||0),0),pPow=pMain.concat(pF).reduce((a,s)=>a+s.hp+(s.shield||0),0);
+  if(ePow<c.initialEnemyHp*.28&&pPow>ePow*1.5&&eMain.length<=8){c.offered=true;c.paused=true;const captured=eMain.map(s=>s.type);showModal('Wróg proponuje kapitulację!','Dowódca Hegemonii widzi, że przegrał. Możesz przejąć '+captured.length+' ocalałych statków wroga albo walczyć dalej.',[{label:'Przyjmij kapitulację',cls:'success',fn:()=>{c.paused=false;finishCombat('victory',captured);}},{label:'Odrzuć — walcz do końca',cls:'danger',fn:()=>{c.declined=true;c.paused=false;}}]);return;}
  }
  c.carrierTimer-=dt;
  if(c.carrierTimer<=0){c.carrierTimer=9;const carriers=c.enemy.filter(e=>e.hp>0&&SHIP_TYPES[e.type]&&SHIP_TYPES[e.type].carrier);if(carriers.length){const c0=carriers[Math.floor(Math.random()*carriers.length)];for(let k=0;k<2;k++)spawnUnit(c0,k%2?EN_B:EN_F,'enemy');}}
@@ -664,30 +780,23 @@ function updateCombat(dt){
   if(!target){let best=Infinity;for(const e of enemies){const d=Math.hypot(e.x-s.x,e.y-s.y);if(d<best){best=d;target=e;}}}
   if(!target)continue;
   const dx=target.x-s.x,dy=target.y-s.y,dist=Math.hypot(dx,dy)||1,aim=Math.atan2(dy,dx);
-  let moveAngle=aim,move=0;
-  if(s.moveTo){
-   const mx=s.moveTo.x-s.x,my=s.moveTo.y-s.y,md=Math.hypot(mx,my);
-   if(md<25){s.moveTo=null;}
-   else{moveAngle=Math.atan2(my,mx);move=1;}
+  if(ty.isBase){s.angle=Math.PI;}
+  else{
+   let moveAngle=aim,move=0;
+   if(s.moveTo){const mx=s.moveTo.x-s.x,my=s.moveTo.y-s.y,md=Math.hypot(mx,my);if(md<25){s.moveTo=null;}else{moveAngle=Math.atan2(my,mx);move=1;}}
+   if(!s.moveTo){const ideal=(ty.range||200)*.42;if(dist>ideal)move=1;else if(dist<ideal*.65)move=-0.6;else move=0;moveAngle=aim;}
+   let da=moveAngle-s.angle;while(da>Math.PI)da-=Math.PI*2;while(da<-Math.PI)da+=Math.PI*2;
+   s.angle+=Math.sign(da)*Math.min(Math.abs(da),(ty.isFighter?4.5:1.6)*dt);
+   const spd=(ty.speed||100)*.34*(s.moveTo?0.85:1);
+   if(move!==0){s.x+=Math.cos(s.angle)*move*spd*dt;s.y+=Math.sin(s.angle)*move*spd*dt;}
   }
-  if(!s.moveTo){
-   const ideal=(ty.range||200)*.42;
-   if(dist>ideal)move=1;else if(dist<ideal*.65)move=-0.6;else move=0;
-   moveAngle=aim;
-  }
-  let da=moveAngle-s.angle;while(da>Math.PI)da-=Math.PI*2;while(da<-Math.PI)da+=Math.PI*2;
-  s.angle+=Math.sign(da)*Math.min(Math.abs(da),(ty.isFighter?4.5:1.6)*dt);
-  const spd=(ty.speed||100)*.34*(s.moveTo?0.85:1);
-  if(move!==0){s.x+=Math.cos(s.angle)*move*spd*dt;s.y+=Math.sin(s.angle)*move*spd*dt;}
   s.x=clamp(s.x,-420,420);s.y=clamp(s.y,-210,210);
   if(s.turretAngles)for(let i=0;i<s.turretAngles.length;i++)s.turretAngles[i]=aim;
   s.cooldown=(s.cooldown||0)-dt;
   if(dist<(ty.range||200)*.85&&s.cooldown<=0){
    s.cooldown=(1/(ty.rate||1))*(.85+Math.random()*.3);
    const shots=ty.turrets?Math.min(3,Math.max(1,Math.ceil(ty.turrets/4))):1;
-   for(let k=0;k<shots;k++){
-    c.projectiles.push({x:s.x,y:s.y,vx:Math.cos(aim+(Math.random()-.5)*.08)*520,vy:Math.sin(aim+(Math.random()-.5)*.08)*520,dmg:((ty.dmg||5)*2.7)/shots,side:s.side,life:1.1,color:s.side==='player'?'#38bdf8':'#fb923c'});
-   }
+   for(let k=0;k<shots;k++)c.projectiles.push({x:s.x,y:s.y,vx:Math.cos(aim+(Math.random()-.5)*.08)*520,vy:Math.sin(aim+(Math.random()-.5)*.08)*520,dmg:((ty.dmg||5)*2.7)/shots,side:s.side,life:1.1,color:s.side==='player'?'#38bdf8':'#fb923c'});
   }
   if(s.maxShield>0)s.shield=Math.min(s.maxShield,s.shield+s.maxShield*.012*dt);
  }
@@ -706,7 +815,7 @@ function updateCombat(dt){
   const targets=p.side==='player'?c.enemy.filter(e=>e.hp>0).concat(c.fighters.filter(f=>f.side==='enemy'&&f.hp>0)):c.player.filter(e=>e.hp>0).concat(c.fighters.filter(f=>f.side==='player'&&f.hp>0));
   for(const tg of targets){
    if(tg.hp<=0)continue;const tt=SHIP_TYPES[tg.type];if(!tt)continue;
-   const hitR=tt.isFighter?16:Math.max(18,(tt.len||60)*.12);
+   const hitR=tt.isBase?Math.max(50,(tt.len||60)*(tt.scale||1)*0.3):(tt.isFighter?16:Math.max(18,(tt.len||60)*.12));
    if(Math.hypot(tg.x-p.x,tg.y-p.y)<hitR){
     let dmg=p.dmg;if(tg.shield>0){const ab=Math.min(tg.shield,dmg*.6);tg.shield-=ab;dmg-=ab;}tg.hp-=dmg;
     c.particles.push({x:p.x,y:p.y,vx:(Math.random()-.5)*80,vy:(Math.random()-.5)*80,life:.35,color:p.color});
@@ -729,7 +838,7 @@ function drawCombat(t){
   if(s.hp<=0)continue;const ty=SHIP_TYPES[s.type];if(!ty)continue;
   const px=cx+s.x*cs,py=cy+s.y*cs,sc=scaleCombat(ty,cs);
   if(s.side==='player'&&c.selected===s.uid){ctx.strokeStyle='#38bdf8';ctx.lineWidth=2;ctx.beginPath();ctx.arc(px,py,Math.max(26,(ty.len||40)*sc*.55),0,Math.PI*2);ctx.stroke();}
-  if(s.side==='enemy'&&(c.focus===s.uid)){ctx.strokeStyle='#ef4444';ctx.lineWidth=2;ctx.beginPath();ctx.arc(px,py,Math.max(26,(ty.len||40)*sc*.55),0,Math.PI*2);ctx.stroke();}
+  if(s.side==='enemy'&&c.focus===s.uid){ctx.strokeStyle='#ef4444';ctx.lineWidth=2;ctx.beginPath();ctx.arc(px,py,Math.max(26,(ty.len||40)*sc*.55),0,Math.PI*2);ctx.stroke();}
   if(s.side==='player'&&s.orderTarget){const tg=c.enemy.find(e=>e.uid===s.orderTarget&&e.hp>0)||c.fighters.find(e=>e.uid===s.orderTarget&&e.hp>0);if(tg){ctx.strokeStyle='rgba(56,189,248,.35)';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(px,py);ctx.lineTo(cx+tg.x*cs,cy+tg.y*cs);ctx.stroke();}}
   if(s.side==='player'&&s.moveTo){const mx=cx+s.moveTo.x*cs,my=cy+s.moveTo.y*cs;ctx.strokeStyle='rgba(56,189,248,.55)';ctx.lineWidth=1;ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(px,py);ctx.lineTo(mx,my);ctx.stroke();ctx.setLineDash([]);ctx.strokeStyle='#38bdf8';ctx.beginPath();ctx.arc(mx,my,6,0,Math.PI*2);ctx.stroke();}
   drawShip(ctx,s,px,py,s.angle,sc,t,{showShield:true});
@@ -750,6 +859,7 @@ function handleMapTap(x,y){
   const s=worldToScreen(pl.x,pl.y),ox=((i%3)-1)*11,oy=Math.floor(i/3)*12-16;
   if(Math.hypot(s.x+ox-x,s.y+oy-y)<20){state.activeFleetId=fl.id;updateTopbar(true);showToast('Aktywna: '+fl.name);return;}
  }
+ for(const b of bases){if(state.basesDestroyed[b.id]||!state.basesSeen[b.id])continue;const s=worldToScreen(b.x,b.y);if(Math.hypot(s.x-x,s.y-y)<26){openBaseInfo(b);return;}}
  for(const it of state.intel){const s=worldToScreen(it.x,it.y);if(Math.hypot(s.x-x,s.y-y)<30){selectIntel(it);return;}}
  let best=null,bestD=34;
  for(const p of galaxy){const s=worldToScreen(p.x,p.y);const d=Math.hypot(s.x-x,s.y-y);if(d<bestD){bestD=d;best=p;}}
@@ -766,91 +876,64 @@ function handleCombatTap(x,y){
  for(const s of targets){
   const ty=SHIP_TYPES[s.type];if(!ty)continue;
   const px=cx+s.x*cs,py=cy+s.y*cs,rr=Math.max(22,(ty.len||40)*scaleCombat(ty,cs)*.55);
-  if(Math.hypot(px-x,py-y)<rr){
-   const chosen=c.player.find(p=>p.uid===c.selected&&p.hp>0);
-   if(chosen){chosen.orderTarget=s.uid;chosen.moveTo=null;showToast(chosen.name+' atakuje '+s.name);}
-   else{c.focus=s.uid;showToast('Cel: '+s.name);}
-   return;
-  }
+  if(Math.hypot(px-x,py-y)<rr){const chosen=c.player.find(p=>p.uid===c.selected&&p.hp>0);if(chosen){chosen.orderTarget=s.uid;chosen.moveTo=null;showToast(chosen.name+' atakuje '+s.name);}else{c.focus=s.uid;showToast('Cel: '+s.name);}return;}
  }
  const chosen=c.player.find(p=>p.uid===c.selected&&p.hp>0);
- if(chosen){
-  const wx=clamp((x-cx)/cs,-400,400),wy=clamp((y-cy)/cs,-200,200);
-  chosen.moveTo={x:wx,y:wy};chosen.orderTarget=null;
-  showToast(chosen.name+' leci we wskazany punkt');
- }else{c.selected=null;c.focus=null;}
+ if(chosen){const wx=clamp((x-cx)/cs,-400,400),wy=clamp((y-cy)/cs,-200,200);chosen.moveTo={x:wx,y:wy};chosen.orderTarget=null;showToast(chosen.name+' leci we wskazany punkt');}else{c.selected=null;c.focus=null;}
 }
 canvas.addEventListener('pointerdown',e=>{
  pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
  if(view==='fleet'){
-  if(pointers.size===1){
-   const sh=hitFleetShip(e.clientX,e.clientY);
-   if(sh)drag={mode:'ship',uid:sh.uid,ship:sh,sx:e.clientX,sy:e.clientY,startFx:sh.fx||0,startFy:sh.fy||0,moved:false};
-   else drag={mode:'pan',sx:e.clientX,sy:e.clientY,px:e.clientX,py:e.clientY,moved:false};
-  }else if(pointers.size===2){
-   const a=[...pointers.values()];
-   gesture={type:'fleet',dist:Math.max(1,Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y)),ang:Math.atan2(a[1].y-a[0].y,a[1].x-a[0].x),z:cf.z,rot:cf.rot};
-   drag=null;
-  }
+  if(pointers.size===1){const sh=hitFleetShip(e.clientX,e.clientY);if(sh)drag={mode:'ship',uid:sh.uid,ship:sh,sx:e.clientX,sy:e.clientY,startFx:sh.fx||0,startFy:sh.fy||0,moved:false};else drag={mode:'pan',sx:e.clientX,sy:e.clientY,px:e.clientX,py:e.clientY,moved:false};}
+  else if(pointers.size===2){const a=[...pointers.values()];gesture={type:'fleet',dist:Math.max(1,Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y)),ang:Math.atan2(a[1].y-a[0].y,a[1].x-a[0].x),z:cf.z,rot:cf.rot};drag=null;}
  }else if(view==='map'){
   if(pointers.size===1)drag={mode:'map',sx:e.clientX,sy:e.clientY,px:e.clientX,py:e.clientY,moved:false};
   else if(pointers.size===2){const a=[...pointers.values()];gesture={type:'map',dist:Math.max(1,Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y)),z:cam.zoom};drag=null;}
- }else if(view==='combat'){
-  if(pointers.size===1)drag={mode:'tap',sx:e.clientX,sy:e.clientY,moved:false};
- }
+ }else if(view==='combat'){if(pointers.size===1)drag={mode:'tap',sx:e.clientX,sy:e.clientY,moved:false};}
 });
 canvas.addEventListener('pointermove',e=>{
  if(!pointers.has(e.pointerId))return;pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
  if(pointers.size>=2&&gesture){
-  const a=[...pointers.values()];
-  const d=Math.max(1,Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y));
-  if(gesture.type==='fleet'){
-   cf.z=clamp(gesture.z*(d/gesture.dist),.25,2.5);
-   const ang=Math.atan2(a[1].y-a[0].y,a[1].x-a[0].x);
-   let da=ang-gesture.ang;while(da>Math.PI)da-=Math.PI*2;while(da<-Math.PI)da+=Math.PI*2;
-   cf.rot=gesture.rot+da;
-  }else if(gesture.type==='map'){
-   cam.zoom=clamp(gesture.z*(d/gesture.dist),.03,2.6);
-  }
+  const a=[...pointers.values()],d=Math.max(1,Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y));
+  if(gesture.type==='fleet'){cf.z=clamp(gesture.z*(d/gesture.dist),.25,2.5);const ang=Math.atan2(a[1].y-a[0].y,a[1].x-a[0].x);let da=ang-gesture.ang;while(da>Math.PI)da-=Math.PI*2;while(da<-Math.PI)da+=Math.PI*2;cf.rot=gesture.rot+da;}
+  else if(gesture.type==='map'){cam.zoom=clamp(gesture.z*(d/gesture.dist),.03,2.6);}
   return;
  }
  if(!drag)return;
- if(drag.mode==='ship'){
-  if(!drag.moved&&Math.hypot(e.clientX-drag.sx,e.clientY-drag.sy)>6)drag.moved=true;
-  if(drag.moved){
-   const cur=fS2W(e.clientX,e.clientY),st=fS2W(drag.sx,drag.sy);
-   drag.ship.fx=drag.startFx+(cur.x-st.x);drag.ship.fy=drag.startFy+(cur.y-st.y);
-  }
- }else if(drag.mode==='pan'){
-  const dx=e.clientX-drag.px,dy=e.clientY-drag.py;
-  if(Math.hypot(e.clientX-drag.sx,e.clientY-drag.sy)>6)drag.moved=true;
-  const c=Math.cos(cf.rot),s=Math.sin(cf.rot);
-  cf.x-=(dx*c+dy*s)/cf.z;cf.y-=(-dx*s+dy*c)/cf.z;
-  drag.px=e.clientX;drag.py=e.clientY;
- }else if(drag.mode==='map'){
-  const dx=e.clientX-drag.px,dy=e.clientY-drag.py;
-  if(Math.hypot(e.clientX-drag.sx,e.clientY-drag.sy)>6)drag.moved=true;
-  cam.x-=dx/cam.zoom;cam.y-=dy/cam.zoom;drag.px=e.clientX;drag.py=e.clientY;
- }else if(drag.mode==='tap'){
-  if(Math.hypot(e.clientX-drag.sx,e.clientY-drag.sy)>8)drag.moved=true;
- }
+ if(drag.mode==='ship'){if(!drag.moved&&Math.hypot(e.clientX-drag.sx,e.clientY-drag.sy)>6)drag.moved=true;if(drag.moved){const cur=fS2W(e.clientX,e.clientY),st=fS2W(drag.sx,drag.sy);drag.ship.fx=drag.startFx+(cur.x-st.x);drag.ship.fy=drag.startFy+(cur.y-st.y);}}
+ else if(drag.mode==='pan'){const dx=e.clientX-drag.px,dy=e.clientY-drag.py;if(Math.hypot(e.clientX-drag.sx,e.clientY-drag.sy)>6)drag.moved=true;const c=Math.cos(cf.rot),s=Math.sin(cf.rot);cf.x-=(dx*c+dy*s)/cf.z;cf.y-=(-dx*s+dy*c)/cf.z;drag.px=e.clientX;drag.py=e.clientY;}
+ else if(drag.mode==='map'){const dx=e.clientX-drag.px,dy=e.clientY-drag.py;if(Math.hypot(e.clientX-drag.sx,e.clientY-drag.sy)>6)drag.moved=true;cam.x-=dx/cam.zoom;cam.y-=dy/cam.zoom;drag.px=e.clientX;drag.py=e.clientY;}
+ else if(drag.mode==='tap'){if(Math.hypot(e.clientX-drag.sx,e.clientY-drag.sy)>8)drag.moved=true;}
 });
 canvas.addEventListener('pointerup',e=>{
  pointers.delete(e.pointerId);if(pointers.size<2)gesture=null;
- const d=drag;drag=null;if(!d)return;
- if(pointers.size>=1)return;
- if(view==='fleet'&&(d.mode==='ship'||d.mode==='pan')){
-  if(d.mode==='ship'){if(d.moved){saveGame();showToast('Formacja zapisana');}else{fleetSelectedUid=d.uid;openFleetShipInfo(d.ship);}}
- }else if(view==='map'&&d.mode==='map'){if(!d.moved)handleMapTap(e.clientX,e.clientY);}
+ const d=drag;drag=null;if(!d)return;if(pointers.size>=1)return;
+ if(view==='fleet'&&(d.mode==='ship'||d.mode==='pan')){if(d.mode==='ship'){if(d.moved){saveGame();showToast('Formacja zapisana');}else{fleetSelectedUid=d.uid;openFleetShipInfo(d.ship);}}}
+ else if(view==='map'&&d.mode==='map'){if(!d.moved)handleMapTap(e.clientX,e.clientY);}
  else if(view==='combat'&&d.mode==='tap'){if(!d.moved)handleCombatTap(e.clientX,e.clientY);}
 });
 canvas.addEventListener('pointercancel',e=>{pointers.delete(e.pointerId);if(pointers.size<2)gesture=null;drag=null;});
 
 /* ===== PĘTLA ===== */
 function updateFactories(dt){
- const ov=state.overrides[0];if(!ov||!ov.factories)return;const f=ov.factories;
- state.credits+=f.credits*2*dt;state.materials+=f.materials*1.5*dt;state.crew+=f.crew*dt;
- for(const k in state.overrides){const pid=Number(k);if(pid===0)continue;const o=state.overrides[k];if(o.owner==='player'&&o.factories){state.credits+=o.factories.credits*1.5*dt;state.materials+=o.factories.materials*1.1*dt;state.crew+=o.factories.crew*.8*dt;}}
+ if(!state)return;
+ for(const k in state.overrides){
+  const o=state.overrides[k],p=galaxy[Number(k)];if(!p)continue;
+  if(!(p.owner==='player'||o.owner==='player'))continue;
+  if(!o.factories)continue;const f=o.factories,mult=Number(k)===0?1:.85;
+  state.credits+=f.credits*2*mult*dt;state.materials+=f.materials*1.5*mult*dt;state.crew+=f.crew*1*mult*dt;
+ }
+ const cp=caps();if(state.credits>cp.c)state.credits=cp.c;if(state.materials>cp.m)state.materials=cp.m;if(state.crew>cp.cr)state.crew=cp.cr;
+}
+function updateQueues(dt){
+ if(!state)return;
+ for(const k in state.overrides){
+  const ov=state.overrides[k],p=galaxy[Number(k)];if(!p)continue;
+  if(!(p.owner==='player'||ov.owner==='player'))continue;
+  const q=ov.queue;if(!Array.isArray(q)||!q.length)continue;
+  const it=q[0];it.left-=dt;
+  if(it.left<=0){q.shift();deliverShipToPlanet(Number(k),it.type);}
+ }
 }
 function render(){
  if(!state)return;
@@ -865,11 +948,12 @@ function loop(now){
  if(!state)return;
  try{
   timeSec+=dt;state.time+=dt;
-  updateFactories(dt);updateRepairs(dt);updateTravel(dt);
-  if(!travel&&!combat){intelTimer-=dt;if(intelTimer<=0){intelTimer=20+Math.random()*20;if(state.intel.length<6)spawnIntel();}}
+  updateFactories(dt);updateRepairs(dt);updateQueues(dt);updateTravel(dt);
+  if(!travel&&!combat){intelTimer-=dt;if(intelTimer<=0){const radar=maxRadarLevel();intelTimer=Math.max(8,26-radar*3)+Math.random()*20;const maxI=6+Math.floor(radar/2);if(state.intel.length<maxI)spawnIntel();}}
   if(combat)updateCombat(dt);
   render();
   if(view!==lastView){lastView=view;document.getElementById('fleetCam').style.display=view==='fleet'?'flex':'none';}
+  if(view==='planet'){queueUiTimer-=dt;if(queueUiTimer<=0){queueUiTimer=.25;updateQueueBox();}}
   uiTimer-=dt;if(uiTimer<=0){uiTimer=.25;updateTopbar(false);document.getElementById('mapDot').style.display=state.intel.length?'block':'none';}
   saveTimer-=dt;if(saveTimer<=0){saveTimer=4;saveGame();}
  }catch(e){console.error(e);}
@@ -878,7 +962,7 @@ function loop(now){
 /* ===== PRZYCISKI ===== */
 function openPlanetOrInfoFromFleet(){
  const f=getActiveFleet();if(!f)return;const p=galaxy[f.posPlanet]||galaxy[0];
- if(p.owner==='player'||getOv(p).owner==='player')enterPlanetView(p.id);
+ if(isPlayerPlanet(p.id))enterPlanetView(p.id);
  else{selectedPlanet=p;view='map';cam.x=p.x;cam.y=p.y;mapVisited=true;openPlanetInfo(p);}
 }
 document.getElementById('btnFleet').onclick=()=>{if(combat){showToast('Najpierw zakończ walkę!');return;}view='fleet';closeAllPanels();};
