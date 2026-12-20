@@ -2005,7 +2005,270 @@ attachDesigns();
   return _orig.call(this,c,target,amount,source,px,py,projVx,projVy);
  };
 })();
+/* ===== POPRAWKI v20 ===== */
 
+/* 1) Fighter survival on combat end */
+(function(){
+ const _f = finishCombat;
+ finishCombat = function(out, cap){
+  const surv = [];
+  if(combat && combat.fighters) combat.fighters.forEach(f=>{
+   if(f.side==='player' && f.hp>0 && !f.escaped) surv.push(f);
+  });
+  const r = _f.call(this, out, cap);
+  if(surv.length && state && state.fleets){
+   surv.forEach(f=>{
+    const ft = SHIP_TYPES[f.type]; if(!ft) return;
+    const isB = ft.isBomber;
+    let host = null;
+    for(const fl of state.fleets){
+     const par = fl.ships.find(s=>s.uid===f.parentUid);
+     if(par){
+      const t = SHIP_TYPES[par.type];
+      if(t && t.hangar && (par.hangarFighters||0)+(par.hangarBombers||0) < t.hangar){
+       host = par; break;
+      }
+     }
+    }
+    if(!host) for(const fl of state.fleets){
+     host = fl.ships.find(s=>{
+      const t = SHIP_TYPES[s.type];
+      return t && t.hangar && (s.hangarFighters||0)+(s.hangarBombers||0) < t.hangar;
+     });
+     if(host) break;
+    }
+    if(host){
+     if(isB) host.hangarBombers = (host.hangarBombers||0)+1;
+     else host.hangarFighters = (host.hangarFighters||0)+1;
+    }
+   });
+  }
+  return r;
+ };
+})();
+
+/* 2) Fighter flight - always moving (Star Wars style) */
+(function(){
+ const _u = updateCombat;
+ updateCombat = function(dt){
+  if(!combat) return _u.call(this, dt);
+  const c = combat;
+  if(c.fightersHold === undefined) c.fightersHold = false;
+  if(!c.fightersHold){
+   for(const f of c.fighters){
+    if(f.side !== 'player' || f.hp <= 0 || f.returning || f.arriving) continue;
+    const en = c.enemy.filter(e=>e.hp>0 && !e.escaped);
+    if(!en.length) continue;
+    const ft = SHIP_TYPES[f.type], isB = ft && ft.isBomber;
+    let best = null, bd = Infinity;
+    for(const e of en){
+     if(isB && SHIP_TYPES[e.type] && SHIP_TYPES[e.type].isFighter) continue;
+     const d = Math.hypot(e.x-f.x, e.y-f.y);
+     if(d<bd){bd=d; best=e;}
+    }
+    if(!best && isB) for(const e of en){
+     const d = Math.hypot(e.x-f.x, e.y-f.y);
+     if(d<bd){bd=d; best=e;}
+    }
+    if(best){
+     let ang = Math.atan2(best.y-f.y, best.x-f.x);
+     const tr = unitRadius(best);
+     if(bd < tr + 350){
+      const side = (f.uid % 2 === 0 ? 1 : -1);
+      ang += side * 0.45 * (1 - bd/Math.max(1, tr+350));
+     }
+     f.moveTo = {x: f.x + Math.cos(ang)*6000, y: f.y + Math.sin(ang)*6000};
+     f.orderTarget = best.uid;
+     f.manualHold = false;
+    }
+   }
+  } else {
+   for(const f of c.fighters){
+    if(f.side !== 'player' || f.hp <= 0) continue;
+    if(f.moveTo){ f.moveTo = null; f.manualHold = true; }
+   }
+  }
+  return _u.call(this, dt);
+ };
+})();
+
+/* 3) Fighter mode toggle button */
+(function(){
+ const setup = ()=>{
+  const hud = document.getElementById('combatHud');
+  if(!hud) return;
+  const rows = hud.querySelectorAll('.hudRow');
+  if(!rows.length) return;
+  const row = rows[rows.length-1];
+  const btn = document.createElement('button');
+  btn.className = 'btn';
+  btn.id = 'btnFighterMode';
+  btn.textContent = 'MYŚL. STOP';
+  btn.onclick = ()=>{
+   if(!combat) return;
+   if(combat.fightersHold === undefined) combat.fightersHold = false;
+   combat.fightersHold = !combat.fightersHold;
+   btn.textContent = combat.fightersHold ? 'MYŚL. ATAK' : 'MYŚL. STOP';
+   btn.classList.toggle('active', combat.fightersHold);
+   showToast(combat.fightersHold ? 'Myśliwce: STOP' : 'Myśliwce: ATAK');
+  };
+  row.insertBefore(btn, row.firstChild);
+  const _s = startCombat;
+  startCombat = function(){
+   _s.apply(this, arguments);
+   btn.textContent = 'MYŚL. STOP';
+   btn.classList.remove('active');
+  };
+ };
+ if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setup);
+ else setup();
+})();
+
+/* 4) Admiral - XP + level up + bonus */
+(function(){
+ const _f = finishCombat;
+ finishCombat = function(out, cap){
+  if(out === 'victory' && state){
+   if(!state.admiral) state.admiral = {level:1, xp:0, xpNext:100};
+   state.admiral.xp += Math.round(15 + Math.sqrt(state.time||1)*2 + Math.random()*10);
+   if(state.admiral.xp >= state.admiral.xpNext){
+    state.admiral.xp -= state.admiral.xpNext;
+    state.admiral.level++;
+    state.admiral.xpNext = Math.round(state.admiral.xpNext * 1.6);
+    const bonus = state.admiral.level * 500;
+    state.credits += bonus;
+    showToast('Awans admirała! Poziom ' + state.admiral.level + ' (+' + bonus + '💰)');
+   }
+  }
+  return _f.apply(this, arguments);
+ };
+ const _s = saveGame;
+ saveGame = function(){
+  const r = _s.apply(this, arguments);
+  if(state && state.admiral){ try{ localStorage.setItem('admiral_v20', JSON.stringify(state.admiral)); }catch(e){} }
+  return r;
+ };
+ const _l = loadGame;
+ loadGame = function(){
+  const r = _l.apply(this, arguments);
+  if(r){
+   try{
+    const raw = localStorage.getItem('admiral_v20');
+    state.admiral = raw ? JSON.parse(raw) : {level:1, xp:0, xpNext:100};
+   }catch(e){ state.admiral = {level:1, xp:0, xpNext:100}; }
+  }
+  return r;
+ };
+})();
+
+/* 5) Patrols - moving enemy fleets (intels with kind='patrol') */
+function v20SpawnPatrol(){
+ if(!state) return;
+ if(!state.intel) state.intel = [];
+ const cnt = state.intel.filter(i=>i.kind==='patrol').length;
+ if(cnt >= 4) return;
+ const en = galaxy.filter(p=>p.owner==='enemy');
+ if(en.length < 2) return;
+ const from = en[Math.floor(Math.random()*en.length)];
+ let to, tries = 0;
+ do { to = en[Math.floor(Math.random()*en.length)]; tries++; } while(to.id === from.id && tries < 10);
+ if(to.id === from.id) return;
+ const tier = Math.random()<0.6 ? 0 : 1;
+ const types = buildFormation(Math.random, tier);
+ const loot = Math.floor(types.reduce((a,id)=>a+(SHIP_TYPES[id]?SHIP_TYPES[id].hp:100),0)*0.12)+200;
+ state.intel.push({
+  id: intelUid++, kind:'patrol', planetId:null,
+  x: from.x, y: from.y,
+  targetX: to.x, targetY: to.y,
+  speed: 80 + Math.random()*60,
+  desc: 'Patrol: '+describeFormation(types),
+  shipTypes: types, loot
+ });
+ document.getElementById('mapDot').style.display = 'block';
+ showToast('📡 Wykryto ruchomy patrol wroga!');
+}
+
+function v20UpdatePatrols(dt){
+ if(!state || !state.intel) return;
+ for(let i=state.intel.length-1;i>=0;i--){
+  const it = state.intel[i];
+  if(it.kind !== 'patrol') continue;
+  const dx = it.targetX - it.x, dy = it.targetY - it.y;
+  const d = Math.hypot(dx, dy);
+  if(d < 120){
+   const en = galaxy.filter(p=>p.owner==='enemy');
+   if(en.length >= 2 && Math.random()<0.75){
+    let next, tries = 0;
+    do { next = en[Math.floor(Math.random()*en.length)]; tries++; }
+    while(Math.hypot(next.x-it.x, next.y-it.y) < 500 && tries < 10);
+    it.targetX = next.x; it.targetY = next.y;
+   } else {
+    state.intel.splice(i, 1);
+   }
+  } else {
+   it.x += (dx/d) * it.speed * dt;
+   it.y += (dy/d) * it.speed * dt;
+  }
+ }
+}
+
+(function(){
+ const _u = updateFactories;
+ updateFactories = function(dt){
+  _u.call(this, dt);
+  v20UpdatePatrols(dt);
+  if(state && !travel && !combat){
+   if(state._patrolTimer === undefined) state._patrolTimer = 25;
+   state._patrolTimer -= dt;
+   if(state._patrolTimer <= 0){
+    state._patrolTimer = 45 + Math.random()*35;
+    v20SpawnPatrol();
+   }
+  }
+ };
+})();
+
+(function(){
+ const _d = drawMap;
+ drawMap = function(t){
+  _d.call(this, t);
+  if(!state || !state.intel) return;
+  for(const it of state.intel){
+   if(it.kind !== 'patrol') continue;
+   const s = worldToScreen(it.x, it.y);
+   if(s.x<-30||s.x>W+30||s.y<-30||s.y>H+30) continue;
+   const dir = Math.atan2(it.targetY - it.y, it.targetX - it.x);
+   ctx.save();
+   ctx.translate(s.x, s.y);
+   ctx.rotate(dir);
+   ctx.fillStyle = '#f97316';
+   ctx.beginPath();
+   ctx.moveTo(10, 0);
+   ctx.lineTo(-4, -4);
+   ctx.lineTo(-2, 0);
+   ctx.lineTo(-4, 4);
+   ctx.closePath();
+   ctx.fill();
+   ctx.strokeStyle = '#fff7ed';
+   ctx.lineWidth = 1;
+   ctx.stroke();
+   ctx.restore();
+  }
+ };
+})();
+
+(function(){
+ const _s = selectIntel;
+ selectIntel = function(it){
+  if(it && it.kind === 'patrol'){
+   const targetP = galaxy.find(p=>Math.hypot(p.x-it.targetX, p.y-it.targetY)<80);
+   const targetName = targetP ? targetP.name : '?';
+   openPanel('infoPanel', '<div class="title">⚔️ Patrol wroga</div><div class="small">Ruchomy konwój w drodze do: <b>' + targetName + '</b></div><div class="row"><span>Siła</span><b>' + it.desc + '</b></div><div class="row"><span>Szacowany łup</span><b>' + it.loot + '💰</b></div><div class="grid2"><button class="btn danger" onclick="orderIntelAttack(' + it.id + ')">⚔️ Atakuj</button><button class="btn" onclick="removeIntel(' + it.id + ')">🗑️ Usuń</button></div><button class="btn" onclick="closeAllPanels()">Później</button>');
+   return;
+  }
+  return _s.call(this, it);
+ };
+})();
 /* ===== START ===== */
 if(!loadGame())initNewGame();else{view='fleet';updateTopbar(true);}
 requestAnimationFrame(loop);
