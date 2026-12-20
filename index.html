@@ -300,8 +300,10 @@ const COMBAT_HALF_X=10000,COMBAT_HALF_Y=7000;
 const COMBAT_RANGE_MULT=4.0;
 const COMBAT_SPEED_MULT=1.5;
 const COMBAT_FAST_SPEED_MULT=4.0;
-const COMBAT_PLAYER_X=-2500;
+const COMBAT_PLAYER_X=-4500;
 const COMBAT_PROJ_SPEED=900;
+const GUN_CD_MULT=2.2;
+const GUN_DMG_MULT=2.0;
 function makeAsteroids(seed,count){
  const rng=rand(seed);const arr=[];let tries=0;
  while(arr.length<count&&tries<count*4){
@@ -324,12 +326,18 @@ const COMBAT_MAPS=[
  {name:'Gruzowisko',nebula:[[-2000,-2000,4800,'rgba(120,53,15,.20)'],[4500,3000,3800,'rgba(30,58,138,.16)']],planets:[{x:-9000,y:-6300,r:500,c1:'#a78bfa',c2:'#4c1d95',ring:false},{x:9000,y:6300,r:510,c1:'#f472b6',c2:'#831843',ring:true}],asteroids:makeAsteroids(9004,12)}
 ];
 
-/* ===== GALAKTYKA ===== */
-const SYL1=['Ae','Bo','Ca','Dra','Eri','Fer','Gal','He','Itha','Jo','Kae','Ly','Mor','Ny','Or','Py','Qua','Rhe','So','Ta','Ul','Ve','Wre','Xa','Ymi','Ze'];
-const SYL2=['tis','ran','lum','vik','dia','vor','dor','lion','thar','rik','nis','ron','van','lis','tar','ser','mir','xis','na','dor','ion','bel','kar','phos','ren'];
-const ROMAN=['',' I',' II',' III',' IV',' V','VI','-Prime','-Major','-Minor','-9','-7','-X'];
-function genPlanetName(i){return SYL1[(i*7+3)%SYL1.length]+SYL2[(i*13+5)%SYL2.length]+ROMAN[(i*3+1)%ROMAN.length];}
-const GALAXY_COUNT=1000;
+/* ===== GALAKTYKA (2400 planet, nowe nazwy) ===== */
+const NAME_A=['Ael','Bor','Cal','Drav','Eri','Fyr','Gal','Hel','Ith','Jor','Kae','Lyr','Mor','Nyx','Or','Pyr','Quo','Rha','Sol','Tar','Ul','Vex','Wren','Xan','Ymir','Zen'];
+const NAME_B=['ion','ara','eth','is','or','um','ax','en','oth','ir','al','os','yn','ar','el','un','ix','ath','ur','an'];
+const NAME_C=['a','e','i','o','ia','is','or','an','en','ar','el','os','um','ax','yn','eth','ion','ath','or',''];
+function genPlanetName(i){
+ const a=NAME_A[(i*7+3)%NAME_A.length],b=NAME_B[(i*13+5)%NAME_B.length],c=NAME_C[(i*29+11)%NAME_C.length];
+ let n=a+b;
+ if(i%2===0)n+=c;
+ if(i%17===0)n+=' '+(2+(i%9));
+ return n;
+}
+const GALAXY_COUNT=2400;
 let galaxy=[],galaxySeed=424242,bases=[];
 function generateBases(seed){
  const rng=rand(seed+7777);bases=[];const BN=['Placówka','Stacja','Cytadela','Forteca'];
@@ -343,17 +351,17 @@ function generateBases(seed){
 function generateGalaxy(seed){
  galaxySeed=seed;const rng=rand(seed);galaxy=[];
  for(let i=0;i<GALAXY_COUNT;i++){
-  let angle=rng()*6.28;const arm=Math.floor(rng()*3);
-  angle=(arm*6.28/3)+angle*.55+(i/GALAXY_COUNT)*3;
-  const dist=350+Math.pow(rng(),.62)*4850;
-  let x=Math.cos(angle)*dist+(rng()-.5)*480,y=Math.sin(angle)*dist+(rng()-.5)*480;
+  let angle=rng()*6.28;const arm=Math.floor(rng()*4);
+  angle=(arm*6.28/4)+angle*.48+(i/GALAXY_COUNT)*4.7;
+  const dist=260+Math.pow(rng(),.58)*5200;
+  let x=Math.cos(angle)*dist+(rng()-.5)*520,y=Math.sin(angle)*dist+(rng()-.5)*520;
   if(i===0){x=0;y=0;}
-  let owner='enemy';if(i===0)owner='player';else if(i<=60||rng()<.03)owner='neutral';
+  let owner='enemy';if(i===0)owner='player';else if(rng()<.08)owner='neutral';
   galaxy.push({id:i,name:i===0?'Ostoja-9':genPlanetName(i),x,y,owner,discovered:i===0,pop:i===0?420:50+Math.floor(rng()*950),rich:.7+rng()*.8,garrisonSeed:Math.floor(rng()*1e9),cleared:false});
  }
  generateBases(seed);
 }
-const starsBg=[];{const r=rand(777);for(let i=0;i<260;i++)starsBg.push({x:r()*6000-3000,y:r()*6000-3000,s:r()<.15?2:1.2,c:r()<.2?'#7dd3fc':'#475569'});}
+const starsBg=[];{const r=rand(777);for(let i=0;i<520;i++)starsBg.push({x:r()*6000-3000,y:r()*6000-3000,s:r()<.15?2:1.2,c:r()<.2?'#7dd3fc':'#475569'});}
 
 /* ===== STAN ===== */
 const SAVE_KEY='wolna_koalicja_v4';
@@ -376,7 +384,7 @@ function getBuildings(ov){if(!ov.buildings)ov.buildings={shipyard:1,radar:1,stor
 function getQueue(ov){if(!Array.isArray(ov.queue))ov.queue=[];return ov.queue;}
 function isPlayerPlanet(id){const p=galaxy[id];if(!p)return false;const ov=getOv(p);return p.owner==='player'||ov.owner==='player';}
 function discover(p){getOv(p).discovered=true;}
-function placeNewShip(f,s){const n=f.ships.length,cols=3,col=n%cols,row=Math.floor(n/cols);s.fx=(col-(cols-1)/2)*300;s.fy=(row-1)*220;}
+function placeNewShip(f,s){const n=f.ships.length,cols=3,col=n%cols,row=Math.floor(n/cols);s.fx=(col-(cols-1)/2)*620;s.fy=(row-1)*480;}
 function addShipToFleet(f,s){placeNewShip(f,s);f.ships.push(s);}
 function updateTopbar(force){
  if(!state)return;const f=getActiveFleet();
@@ -561,21 +569,21 @@ function drawShip(c,ship,x,y,angle,scale,t,opts){
 }
 function combatShipFullPx(ty){
  const cls=ty.cls||'';let target=50;
- if(ty.isBase)target=96+(ty.baseSize||0)*24;
- else if(ty.isFighter||ty.isBomber)target=34;
- else if(cls.indexOf('Korweta')>=0)target=64;
- else if(cls.indexOf('Fregata')>=0)target=86;
- else if(cls.indexOf('Niszczyciel')>=0)target=110;
- else if(cls.indexOf('Krążownik')>=0)target=130;
- else if(cls.indexOf('Lotniskowiec')>=0)target=140;
- else if(cls.indexOf('Pancernik')>=0)target=154;
- else if(cls.indexOf('oblężniczy')>=0)target=120;
- else if(cls.indexOf('Unikat')>=0)target=154;
- const factor=clamp(W/430,.9,1.4);
- return Math.min(W*.48,target*factor);
+ if(ty.isBase)target=260+(ty.baseSize||0)*200;
+ else if(ty.isFighter||ty.isBomber)target=22;
+ else if(cls.indexOf('Korweta')>=0)target=40;
+ else if(cls.indexOf('Fregata')>=0)target=82;
+ else if(cls.indexOf('Niszczyciel')>=0)target=230;
+ else if(cls.indexOf('Krążownik')>=0)target=520;
+ else if(cls.indexOf('Lotniskowiec')>=0)target=620;
+ else if(cls.indexOf('Pancernik')>=0)target=820;
+ else if(cls.indexOf('oblężniczy')>=0)target=360;
+ else if(cls.indexOf('Unikat')>=0)target=900;
+ const factor=clamp(W/430,.85,1.55);
+ return Math.min(W*.82,target*factor);
 }
 function scaleCombat(ty,cs){const baseLen=ty.len||100;return combatShipFullPx(ty)/baseLen;}
-function scaleFleet(ty){const baseLen=ty.len||100;return (combatShipFullPx(ty)*1.35)/(baseLen*.72);}
+function scaleFleet(ty){const baseLen=ty.len||100;return (combatShipFullPx(ty)*1.05)/(baseLen*.72);}
 function unitRadius(s){
  const ty=SHIP_TYPES[s.type];if(!ty)return 16;
  const fullU=combatShipFullPx(ty)/Math.max(.1,combatCS);
@@ -611,14 +619,14 @@ function drawMap(t){
  if(Array.isArray(state.intel))for(const it of state.intel){const s=worldToScreen(it.x,it.y),pulse=1+Math.sin(t*6+(it.id||0))*.28;ctx.save();ctx.translate(s.x,s.y);ctx.strokeStyle='#f59e0b';ctx.lineWidth=2;ctx.beginPath();ctx.arc(0,0,11*pulse*Math.min(1.6,Math.max(.8,cam.zoom*1.6)),0,6.28);ctx.stroke();ctx.fillStyle='#f59e0b';ctx.beginPath();ctx.arc(0,0,4,0,6.28);ctx.fill();ctx.fillStyle='#0f172a';ctx.font='bold 10px sans-serif';ctx.textAlign='center';ctx.fillText('!',0,3.5);ctx.restore();}
  state.fleets.forEach((fl,i)=>{const pl=galaxy[fl.posPlanet];if(!pl)return;const s=worldToScreen(pl.x,pl.y),ox=((i%3)-1)*11,oy=Math.floor(i/3)*12-16,x=s.x+ox,y=s.y+oy;ctx.fillStyle='#22d3ee';ctx.beginPath();ctx.moveTo(x+7,y);ctx.lineTo(x-5,y-4);ctx.lineTo(x-5,y+4);ctx.closePath();ctx.fill();if(fl.id===state.activeFleetId){ctx.strokeStyle='#fef08a';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(x,y,10,0,6.28);ctx.stroke();}});
  ctx.fillStyle='#94a3b8';ctx.font='11px sans-serif';ctx.textAlign='left';
- ctx.fillText('Galaktyka — 1000 planet | Wróg: 900 | Cynki: '+state.intel.length,12,68);
+ ctx.fillText('Galaktyka — '+GALAXY_COUNT+' planet | Wróg: '+(GALAXY_COUNT-60)+' | Cynki: '+state.intel.length,12,68);
  ctx.fillText('Przeciągnij: przesuń • Pinch: zoom • Tap: planeta/baza/flota/cynk',12,84);
 }
 
 /* ===== WIDOK FLOTY ===== */
 function hitFleetShip(sx,sy){
  const f=getActiveFleet();if(!f)return null;
- for(const sh of f.ships){const ty=SHIP_TYPES[sh.type];if(!ty)continue;const s=fW2S(sh.fx||0,sh.fy||0);const rr=Math.max(26,combatShipFullPx(ty)*0.8*cf.z);if(Math.hypot(s.x-sx,s.y-sy)<rr)return sh;}
+ for(const sh of f.ships){const ty=SHIP_TYPES[sh.type];if(!ty)continue;const s=fW2S(sh.fx||0,sh.fy||0);const rr=Math.max(26,combatShipFullPx(ty)*0.55*cf.z);if(Math.hypot(s.x-sx,s.y-sy)<rr)return sh;}
  return null;
 }
 function drawFleetView(t){
@@ -632,7 +640,7 @@ function drawFleetView(t){
  for(const sh of f.ships){
   const ty=SHIP_TYPES[sh.type];if(!ty)continue;
   const sc=scaleFleet(ty);
-  if(fleetSelectedUid===sh.uid){const r=combatShipFullPx(ty)*1.0;ctx.strokeStyle='#38bdf8';ctx.lineWidth=2/cf.z;ctx.beginPath();ctx.arc(sh.fx||0,sh.fy||0,r,0,6.28);ctx.stroke();}
+  if(fleetSelectedUid===sh.uid){const r=combatShipFullPx(ty)*0.8;ctx.strokeStyle='#38bdf8';ctx.lineWidth=2/cf.z;ctx.beginPath();ctx.arc(sh.fx||0,sh.fy||0,r,0,6.28);ctx.stroke();}
   drawShip(ctx,sh,sh.fx||0,sh.fy||0,0,sc,t,{showShield:true});
  }
  ctx.restore();
@@ -641,7 +649,7 @@ function drawFleetView(t){
   const ty=SHIP_TYPES[sh.type];if(!ty)continue;
   const s=fW2S(sh.fx||0,sh.fy||0);if(s.x<-140||s.x>W+140||s.y<-80||s.y>H+80)continue;
   if(!(showLabelsBase||fleetSelectedUid===sh.uid))continue;
-  const fullPx=combatShipFullPx(ty)*1.35*cf.z;
+  const fullPx=combatShipFullPx(ty)*1.05*cf.z;
   const nameY=s.y-fullPx*0.5-10,barY=s.y+fullPx*0.5+8;
   ctx.fillStyle='rgba(5,7,15,0.72)';ctx.fillRect(s.x-60,nameY-11,120,15);
   ctx.fillStyle=sh.repairing?'#f59e0b':(sh.captured?'#fbbf24':'#f1f5f9');ctx.font='bold 11px sans-serif';ctx.textAlign='center';
@@ -933,7 +941,12 @@ function buildBaseGarrison(base){
  if(base.size>=2)list.push(...buildFormation(r,tier));
  return list;
 }
-function generateGarrison(p){const dist=Math.hypot(p.x,p.y),tier=dist<1800?0:dist<3600?1:2;return buildFormation(rand(p.garrisonSeed||p.id*997+1),tier);}
+function generateGarrison(p){
+ const r=rand(p.garrisonSeed||p.id*997+1);
+ const roll=r();
+ const tier=roll<.5?0:roll<.82?1:2;
+ return buildFormation(r,tier);
+}
 function spawnIntel(){
  const radar=maxRadarLevel(),deepChance=Math.min(.7,.32+radar*.07);
  let it=null;
@@ -947,13 +960,13 @@ function spawnIntel(){
    it={id:intelUid++,kind:'base',baseId:base.id,x:base.x,y:base.y,desc:'Baza: '+base.name+' — '+describeFormation(types),shipTypes:types,loot:3000*(base.size+1),planetId:null};
   }else{
    const ang=Math.random()*6.28,dist=500+Math.random()*4300,x=Math.cos(ang)*dist,y=Math.sin(ang)*dist;
-   const tier=dist<1600?0:dist<3200?1:2,types=buildFormation(Math.random,tier);
+   const roll=Math.random();const tier=roll<.5?0:roll<.82?1:2;const types=buildFormation(Math.random,tier);
    const loot=Math.floor(types.reduce((a,id)=>a+(SHIP_TYPES[id]?SHIP_TYPES[id].hp:100),0)*.12)+250;
    it={id:intelUid++,kind:'deep',planetId:null,x,y,desc:'Głęboki kosmos: '+describeFormation(types),shipTypes:types,loot};
   }
  }else{
   const p=galaxy[1+Math.floor(Math.random()*(galaxy.length-1))];if(!p||p.id===0)return;
-  const dist=Math.hypot(p.x,p.y),tier=dist<1500?0:dist<3200?1:2,types=buildFormation(Math.random,tier);
+  const roll=Math.random();const tier=roll<.5?0:roll<.82?1:2;const types=buildFormation(Math.random,tier);
   const loot=Math.floor(types.reduce((a,id)=>a+(SHIP_TYPES[id]?SHIP_TYPES[id].hp:100),0)*.12)+200;
   it={id:intelUid++,kind:'planet',planetId:p.id,x:p.x+(Math.random()-.5)*80,y:p.y+(Math.random()-.5)*80,desc:describeFormation(types),shipTypes:types,loot};
  }
@@ -1063,13 +1076,13 @@ function startCombat(fleetIds,enemyTypes,planet,fromIntel,baseId){
  map.planets.forEach(p=>obstacles.push({x:p.x,y:p.y,r:p.r,type:'planet'}));
  map.asteroids.forEach(a=>obstacles.push({x:a.x,y:a.y,r:a.r,type:'asteroid',verts:a.verts,rot:a.rot,spin:a.spin}));
  const player=[];let nP=0;fleets.forEach(f=>nP+=f.ships.length);
- const pSpacing=Math.min(500,5500/Math.max(1,nP));
+ const pSpacing=Math.min(1100,7500/Math.max(1,nP));
  let pi=0;
  fleets.forEach(f=>{
   f.ships.forEach(s=>{
    const ty=SHIP_TYPES[s.type];if(!ty)return;const des=ty.design||getDesign(ty);
-   const py=clamp((pi-(nP-1)/2)*pSpacing,-3000,3000);
-   const px=COMBAT_PLAYER_X+(Math.random()-.5)*80;
+   const py=clamp((pi-(nP-1)/2)*pSpacing,-3600,3600);
+   const px=COMBAT_PLAYER_X+(Math.random()-.5)*100;
    player.push({uid:s.uid,type:s.type,name:s.name,hp:s.hp,maxHp:s.maxHp,shield:s.shield,maxShield:s.maxShield,x:px,y:py,angle:0,vx:0,vy:0,wasRetreating:false,
     gunAngles:Array(des.guns.length).fill(0),gunCds:Array(des.guns.length).fill(Math.random()*.8),gunRecoil:Array(des.guns.length).fill(0),
     cooldown:Math.random()*.5,hangarFighters:s.hangarFighters||0,hangarBombers:s.hangarBombers||0,side:'player',fleetId:f.id,orderTarget:null,moveTo:null,captured:!!s.captured,escaped:false,hitFlash:0,exploded:false,
@@ -1078,23 +1091,38 @@ function startCombat(fleetIds,enemyTypes,planet,fromIntel,baseId){
   });
  });
  const enemy=[];const nE=enemyTypes.length;
- const eSpacing=Math.min(500,5000/Math.max(1,nE));
+ const defenseType=planet?'planet':(baseId!=null?'base':'deep');
+ const cols=Math.min(4,Math.max(1,Math.ceil(Math.sqrt(nE))));
+ const eSpacing=Math.min(1100,6500/Math.max(1,nE));
  enemyTypes.forEach((tyId,i)=>{
   const ty=SHIP_TYPES[tyId];if(!ty)return;const s=makeShip(tyId);if(!s)return;const des=ty.design||getDesign(ty);
   s.side='enemy';
-  s.x=30+(Math.random()-.5)*80;
-  s.y=clamp((i-(nE-1)/2)*eSpacing+(Math.random()-.5)*40,-3000,3000);
+  const row=Math.floor(i/cols),col=i%cols;
+  s.x=40-row*700+(Math.random()-.5)*60;
+  s.y=clamp((col-(cols-1)/2)*eSpacing+(row%2?eSpacing*.22:0)+(Math.random()-.5)*40,-3600,3600);
   s.angle=Math.PI;
   s.gunAngles=Array(des.guns.length).fill(Math.PI);s.gunCds=Array(des.guns.length).fill(Math.random()*.8);s.gunRecoil=Array(des.guns.length).fill(0);
   s.orderTarget=null;s.moveTo=null;s.hitFlash=0;s.exploded=false;if(ty.carrier){s.hangarFighters=8;s.hangarBombers=4;}
   s.engineDisabledT=0;s.manualHold=false;s.returning=false;
+  let role='guard';
+  if(ty.isFighter||ty.isBomber)role='intercept';
+  else if(!ty.isBase){
+   if(defenseType==='planet'||defenseType==='base'){
+    if(i%3===0&&((ty.cls||'').indexOf('Korweta')>=0||(ty.cls||'').indexOf('Fregata')>=0))role='charge';
+    else if(i%7===3)role='flank';
+   }else{
+    if(i%2===0)role='charge';
+    else if(i%5===0)role='flank';
+   }
+  }
+  s.role=role;s.anchorX=s.x;s.anchorY=s.y;s.flankSide=(i%2===0?1:-1);
   enemy.push(s);
  });
  combat={fleetIds:fleets.map(f=>f.id),planet,fromIntel:!!fromIntel,baseId:baseId||null,map,obstacles,
   player,enemy,fighters:[],projectiles:[],particles:[],floaters:[],focus:null,selected:null,offered:false,declined:false,paused:false,
-  enemyFlee:null,initialEnemyHp:Math.max(1,enemy.reduce((a,s)=>a+s.hp+(s.shield||0),0)),t:0,carrierTimer:6,
-  orders:{moving:false,holdFire:false},retreating:false,retreatT:0,camMode:0,
-  cam:{x:-1500,y:0,z:0.18}};
+  enemyFlee:null,retreatOrder:null,initialEnemyHp:Math.max(1,enemy.reduce((a,s)=>a+s.hp+(s.shield||0),0)),t:0,carrierTimer:6,
+  orders:{moving:false,holdFire:false},camMode:0,
+  cam:{x:-3000,y:0,z:0.12}};
  enemy.forEach(e=>{const ty=SHIP_TYPES[e.type];if(ty.carrier){for(let k=0;k<4;k++)spawnUnit(e,k%2?EN_B:EN_F,'enemy');}});
  view='combat';closeAllPanels();document.getElementById('combatHud').style.display='flex';
  document.getElementById('bottombar').style.display='none';
@@ -1141,15 +1169,21 @@ function updateCombatHudState(){
 function cycleCam(){
  if(!combat)return;const c=combat;
  c.camMode=(c.camMode+1)%3;
- if(c.camMode===0){const s=c.player.find(p=>p.uid===c.selected&&p.hp>0)||c.player.filter(p=>p.hp>0)[0];if(s){c.cam.x=s.x;c.cam.y=s.y;c.cam.z=0.55;}showToast('Kamera: mój okręt');}
- else if(c.camMode===1){const es=c.enemy.filter(e=>e.hp>0&&!e.escaped);if(es.length){c.cam.x=es.reduce((a,s)=>a+s.x,0)/es.length;c.cam.y=es.reduce((a,s)=>a+s.y,0)/es.length;c.cam.z=0.45;}showToast('Kamera: wróg');}
- else{c.cam.x=-1500;c.cam.y=0;c.cam.z=0.18;showToast('Kamera: cała bitwa');}
+ if(c.camMode===0){const s=c.player.find(p=>p.uid===c.selected&&p.hp>0)||c.player.filter(p=>p.hp>0)[0];if(s){c.cam.x=s.x;c.cam.y=s.y;c.cam.z=0.35;}showToast('Kamera: mój okręt');}
+ else if(c.camMode===1){const es=c.enemy.filter(e=>e.hp>0&&!e.escaped);if(es.length){c.cam.x=es.reduce((a,s)=>a+s.x,0)/es.length;c.cam.y=es.reduce((a,s)=>a+s.y,0)/es.length;c.cam.z=0.3;}showToast('Kamera: wróg');}
+ else{c.cam.x=-3000;c.cam.y=0;c.cam.z=0.12;showToast('Kamera: cała bitwa');}
 }
 function retreatCombat(){
- if(!combat||combat.retreating)return;
- combat.retreating=true;combat.retreatT=0;
- combat.player.forEach(s=>{s.jumpingOut=true;s.jumpOutT=0;});
- showToast('Flota wchodzi w nadprzestrzeń...');
+ if(!combat||combat.retreatOrder)return;
+ const c=combat;
+ let px=0,py=0,pc=0,ex=0,ey=0,ec=0;
+ for(const s of c.player){if(s.hp>0){px+=s.x;py+=s.y;pc++;}}
+ for(const s of c.enemy){if(s.hp>0&&!s.escaped){ex+=s.x;ey+=s.y;ec++;}}
+ if(pc){px/=pc;py/=pc;}
+ if(ec){ex/=ec;ey/=ec;}
+ const fleeAngle=ec?Math.atan2(py-ey,px-ex):Math.PI;
+ c.retreatOrder={phase:'turn',timer:0,chargeTimer:15,angle:fleeAngle};
+ showToast('Flota: obrót, potem 15s hipernapędu!');
 }
 function finishCombat(outcome,captured){
  if(!combat)return;const c=combat;combat=null;document.getElementById('combatHud').style.display='none';
@@ -1209,15 +1243,38 @@ function combatApplyDamage(c,target,amount,source,px,py,projVx,projVy){
   c.floaters.push({x:target.x,y:target.y-26,text:'💥',life:1,maxLife:1,color:'#fbbf24'});
  }
 }
+function pickCombatTarget(s,enemies,c){
+ const ty=SHIP_TYPES[s.type];if(!ty)return null;
+ let list=enemies;
+ if(ty.isBomber){
+  list=enemies.filter(e=>{const t=SHIP_TYPES[e.type];return t&&!t.isFighter;});
+  if(!list.length)return null;
+ }else if(ty.isFighter){
+  const fl=enemies.filter(e=>{const t=SHIP_TYPES[e.type];return t&&t.isFighter;});
+  if(fl.length)list=fl;
+ }
+ let best=null,bd=Infinity;
+ for(const e of list){const d=Math.hypot(e.x-s.x,e.y-s.y);if(d<bd){bd=d;best=e;}}
+ return best;
+}
 function updateCombat(dt){
  if(!combat||combat.paused)return;const c=combat;c.t+=dt;
- if(c.retreating){
-  c.retreatT+=dt;
-  c.player.forEach(s=>{if(s.jumpingOut)s.jumpOutT=Math.min(1,c.retreatT/1.1);});
-  for(let i=c.particles.length-1;i>=0;i--){const pt=c.particles[i];pt.x+=pt.vx*dt;pt.y+=pt.vy*dt;pt.life-=dt;if(pt.life<=0)c.particles.splice(i,1);}
-  for(let i=c.floaters.length-1;i>=0;i--){const f=c.floaters[i];f.life-=dt;if(f.life<=0)c.floaters.splice(i,1);}
-  if(c.retreatT>=1.3){finishCombat('retreat');}
-  return;
+ if(c.retreatOrder){
+  const ro=c.retreatOrder;ro.timer+=dt;
+  if(ro.phase==='turn'){
+   let allTurned=true;
+   for(const s of c.player){
+    if(s.hp<=0||s.arriving)continue;
+    let da=ro.angle-s.angle;while(da>Math.PI)da-=6.28;while(da<-Math.PI)da+=6.28;
+    if(Math.abs(da)>.2){allTurned=false;break;}
+   }
+   if((allTurned&&ro.timer>=2)||ro.timer>=7){ro.phase='charge';ro.timer=0;showToast('Hipernapęd aktywowany! 15s do skoku!');}
+  }else if(ro.phase==='charge'){
+   if(ro.timer>=ro.chargeTimer){ro.phase='jump';ro.timer=0;c.player.forEach(s=>{if(s.hp>0){s.jumpingOut=true;s.jumpOutT=0;}});showToast('Skok w nadprzestrzeń!');}
+  }else if(ro.phase==='jump'){
+   c.player.forEach(s=>{if(s.jumpingOut)s.jumpOutT=Math.min(1,ro.timer/1.1);});
+   if(ro.timer>=1.25){finishCombat('retreat');return;}
+  }
  }
  const pMain=c.player.filter(s=>s.hp>0),eMain=c.enemy.filter(s=>s.hp>0&&!s.escaped);
  const pF=c.fighters.filter(s=>s.side==='player'&&s.hp>0),eF=c.fighters.filter(s=>s.side==='enemy'&&s.hp>0);
@@ -1274,7 +1331,7 @@ function updateCombat(dt){
   let target=null;
   if(s.side==='player'&&s.orderTarget){target=enemies.find(e=>e.uid===s.orderTarget)||null;if(!target)s.orderTarget=null;}
   if(!target&&s.side==='player'&&c.focus)target=enemies.find(e=>e.uid===c.focus)||null;
-  if(!target){let best=Infinity;for(const e of enemies){const d=Math.hypot(e.x-s.x,e.y-s.y);if(d<best){best=d;target=e;}}}
+  if(!target)target=pickCombatTarget(s,enemies,c);
   if(!target){s.vx=0;s.vy=0;continue;}
   const dx=target.x-s.x,dy=target.y-s.y,dist=Math.hypot(dx,dy)||1,aim=Math.atan2(dy,dx);
   const maxR2All=des.guns.reduce((a,g)=>Math.max(a,(ty.range||200)*(GUN_STATS[g.size]||GUN_STATS.m).rangeMult*COMBAT_RANGE_MULT),0);
@@ -1291,6 +1348,32 @@ function updateCombat(dt){
     const stopRange=maxR2All*0.85;
     if(dist>stopRange){moveAngle=aim;moveSpeed=1;}
    }
+   if(s.side==='enemy'&&!c.enemyFlee&&!ty.isBase){
+    const role=s.role||'guard';
+    if(ty.isFighter||ty.isBomber){moveAngle=aim;moveSpeed=1;}
+    else if(role==='charge'){
+     if(dist>maxR2All*0.82){moveAngle=aim;moveSpeed=1;}
+    }else if(role==='flank'){
+     let pcx=0,pcy=0,pc=0;for(const p of c.player){if(p.hp>0&&!p.arriving){pcx+=p.x;pcy+=p.y;pc++;}}
+     if(pc){pcx/=pc;pcy/=pc;}
+     const side=s.flankSide||1;
+     const fx=pcx+300,fy=pcy+side*Math.min(2500,COMBAT_HALF_Y*0.55);
+     const fd=Math.hypot(fx-s.x,fy-s.y);
+     if(fd>420){moveAngle=Math.atan2(fy-s.y,fx-s.x);moveSpeed=1;}
+     else if(dist>maxR2All*0.82){moveAngle=aim;moveSpeed=1;}
+    }else{
+     const ax=s.anchorX!==undefined?s.anchorX:s.x;
+     const ay=s.anchorY!==undefined?s.anchorY:s.y;
+     const adx=ax-s.x,ady=ay-s.y,ad=Math.hypot(adx,ady);
+     if(ad>180){moveAngle=Math.atan2(ady,adx);moveSpeed=Math.min(.45,ad/500);}
+    }
+   }
+   if(s.side==='player'&&c.retreatOrder&&!ty.isBase){
+    const ro=c.retreatOrder;
+    if(ro.phase==='turn'){moveAngle=ro.angle;moveSpeed=.18;}
+    else if(ro.phase==='charge'){moveAngle=ro.angle;moveSpeed=.06;}
+    else if(ro.phase==='jump'){moveAngle=ro.angle;moveSpeed=0;}
+   }
   }
   let repX=0,repY=0;const avoidR=(unitRadius(s)+80)*2.6;
   for(const o of all){if(o===s||o.hp<=0||o.escaped)continue;const odx=s.x-o.x,ody=s.y-o.y,od=Math.hypot(odx,ody);if(od<avoidR&&od>0.001){const str=(avoidR-od)/avoidR;repX+=(odx/od)*str;repY+=(ody/od)*str;}}
@@ -1305,7 +1388,7 @@ function updateCombat(dt){
   const fullPx=combatShipFullPx(ty),sc=fullPx/(ty.len||100);
   const Lpx=(ty.len||100)*sc*.5,WdPx=(ty.wid||40)*sc*.5;
   const Lu=Lpx/Math.max(.1,combatCS),Wdu=WdPx/Math.max(.1,combatCS);
-  const canFire=!(s.side==='enemy'&&c.enemyFlee)&&!(s.side==='player'&&c.orders.holdFire);
+  const canFire=!(s.side==='enemy'&&c.enemyFlee)&&!(s.side==='player'&&c.orders.holdFire)&&!(s.side==='player'&&c.retreatOrder&&c.retreatOrder.phase==='jump');
   for(let gi=0;gi<des.guns.length;gi++){
    const g=des.guns[gi],st=GUN_STATS[g.size]||GUN_STATS.m;
    const gx=s.x+Math.cos(s.angle)*g.u*Lu-Math.sin(s.angle)*g.v*Wdu;
@@ -1321,8 +1404,10 @@ function updateCombat(dt){
    if(canFire&&gdist<maxR2&&s.gunCds&&s.gunCds[gi]<=0){
     const aimErr=Math.abs((((s.gunAngles[gi]-gaim)+Math.PI*3)%(Math.PI*2))-Math.PI);
     if(aimErr<.35){
-     const cdBase=(1/(ty.rate||1))*st.cdMult;s.gunCds[gi]=cdBase*(.88+Math.random()*.24);if(s.gunRecoil)s.gunRecoil[gi]=1;
-     const dmgTotal=(ty.dmg||5)*des.dmgNorm*st.dmgMult;
+     const cdBase=(1/(ty.rate||1))*st.cdMult*GUN_CD_MULT;
+     s.gunCds[gi]=cdBase*(.9+Math.random()*.18);
+     if(s.gunRecoil)s.gunRecoil[gi]=1;
+     const dmgTotal=(ty.dmg||5)*des.dmgNorm*st.dmgMult*GUN_DMG_MULT;
      const shots=g.barrels||1;
      const baseR=Math.max(2,Math.min(Lu,Wdu)*0.11*st.szFactor);
      const bWidth=Math.max(1.4,baseR*(g.size==='s'?.28:.34));
@@ -1436,7 +1521,6 @@ function drawCombat(t){
    ctx.restore();
   }
  }
- /* STATKI rysujemy PIERWSZE, potem cząsteczki + pociski NAD nimi */
  const all=c.player.concat(c.enemy,c.fighters);
  for(const s of all){
   if(s.hp<=0||s.escaped)continue;const ty=SHIP_TYPES[s.type];if(!ty)continue;
@@ -1454,15 +1538,27 @@ function drawCombat(t){
   if(s.hitFlash>0&&alpha>0.3){ctx.save();ctx.globalAlpha=Math.min(.75,s.hitFlash*3.2);ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(pos.x,pos.y,Math.max(4,fullPx*.42),0,6.28);ctx.fill();ctx.strokeStyle='#ef4444';ctx.lineWidth=2;ctx.beginPath();ctx.arc(pos.x,pos.y,Math.max(5,fullPx*.5),0,6.28);ctx.stroke();ctx.restore();}
   if(s.engineDisabledT>0&&alpha>0.3){ctx.fillStyle='rgba(249,115,22,.5)';ctx.beginPath();ctx.arc(pos.x,pos.y,fullPx*.55+Math.sin(t*12)*3,0,6.28);ctx.fill();ctx.fillStyle='#f97316';ctx.font='bold 9px sans-serif';ctx.textAlign='center';ctx.fillText('SILNIK',pos.x,pos.y-fullPx*.55);}
   if(c.enemyFlee&&s.side==='enemy'&&!ty.isBase){const ef=c.enemyFlee;if(ef.phase==='turn'){ctx.strokeStyle='rgba(251,146,60,'+(0.4+0.3*Math.sin(t*6))+')';ctx.setLineDash([4,4]);ctx.lineWidth=2;ctx.beginPath();ctx.arc(pos.x,pos.y,Math.max(20,fullPx*.55),0,6.28);ctx.stroke();ctx.setLineDash([]);}else if(ef.phase==='charge'){const pulse=.5+.5*Math.sin(t*8);ctx.strokeStyle='rgba(168,85,247,'+(.5+pulse*.5)+')';ctx.lineWidth=3;ctx.beginPath();ctx.arc(pos.x,pos.y,Math.max(20,fullPx*.6+pulse*8),0,6.28);ctx.stroke();ctx.fillStyle='#a855f7';ctx.font='bold 11px sans-serif';ctx.textAlign='center';ctx.fillText(Math.ceil(ef.chargeTimer-ef.timer)+'s',pos.x,pos.y-fullPx*.5-12);}}
+  if(c.retreatOrder&&s.side==='player'&&s.hp>0&&alpha>0.3){
+   const ro=c.retreatOrder;
+   if(ro.phase==='turn'){
+    ctx.strokeStyle='rgba(251,146,60,'+(0.4+0.3*Math.sin(t*6))+')';
+    ctx.setLineDash([4,4]);ctx.lineWidth=2;
+    ctx.beginPath();ctx.arc(pos.x,pos.y,Math.max(20,fullPx*.55),0,6.28);ctx.stroke();ctx.setLineDash([]);
+   }else if(ro.phase==='charge'){
+    const pulse=.5+.5*Math.sin(t*8);
+    ctx.strokeStyle='rgba(168,85,247,'+(.5+pulse*.5)+')';ctx.lineWidth=3;
+    ctx.beginPath();ctx.arc(pos.x,pos.y,Math.max(20,fullPx*.6+pulse*8),0,6.28);ctx.stroke();
+    ctx.fillStyle='#a855f7';ctx.font='bold 11px sans-serif';ctx.textAlign='center';
+    ctx.fillText(Math.ceil(ro.chargeTimer-ro.timer)+'s',pos.x,pos.y-fullPx*.5-12);
+   }
+  }
   if((!s.arriving||s.arrivalT>0.3)&&alpha>0.3){
    const bw=Math.max(26,fullPx*.62),bh=4,barY=pos.y-fullPx*.46;
    if(s.maxShield>0){ctx.fillStyle='#0f172a';ctx.fillRect(pos.x-bw/2,barY-bh-3,bw,3);ctx.fillStyle='#38bdf8';ctx.fillRect(pos.x-bw/2,barY-bh-3,bw*clamp(s.shield/s.maxShield,0,1),3);}
    ctx.fillStyle='#0f172a';ctx.fillRect(pos.x-bw/2,barY,bw,bh);ctx.fillStyle=s.side==='player'?'#22c55e':'#ef4444';ctx.fillRect(pos.x-bw/2,barY,bw*clamp(s.hp/s.maxHp,0,1),bh);ctx.strokeStyle='rgba(255,255,255,.25)';ctx.lineWidth=1;ctx.strokeRect(pos.x-bw/2,barY,bw,bh);
   }
  }
- /* CZĄSTECZKI (błysk z lufy, wybuchy) NAD statkami */
  for(const pt of c.particles){const pos=combatW2S(c,pt.x,pt.y),rr=(pt.size||1)*3*Math.max(.6,c.cam.z);ctx.fillStyle=pt.color;ctx.globalAlpha=Math.max(0,pt.life*3);ctx.beginPath();ctx.arc(pos.x,pos.y,rr,0,6.28);ctx.fill();}ctx.globalAlpha=1;
- /* POCISKI NAD statkami - kluczowa poprawka */
  for(const p of c.projectiles){
   const pos=combatW2S(c,p.x,p.y),tail=combatW2S(c,p.x-p.vx*.045,p.y-p.vy*.045),ps=p.size||1,lw=Math.max(1.2,2.6*ps*(.7+.3*c.cam.z));
   const headR=Math.max(1.8,3.4*ps*c.cam.z);
@@ -1471,9 +1567,7 @@ function drawCombat(t){
   ctx.fillStyle='#ffffff';ctx.beginPath();ctx.arc(pos.x,pos.y,headR,0,6.28);ctx.fill();
   ctx.fillStyle=p.color;ctx.globalAlpha=.55;ctx.beginPath();ctx.arc(pos.x,pos.y,headR*1.9,0,6.28);ctx.fill();ctx.globalAlpha=1;
  }
- /* LICZBY OBRAŻEŃ */
  for(const f of c.floaters){const pos=combatW2S(c,f.x,f.y),a=clamp(f.life/f.maxLife,0,1);ctx.globalAlpha=a;ctx.font='bold 13px sans-serif';ctx.textAlign='center';ctx.fillStyle='rgba(0,0,0,.75)';ctx.fillText(f.text,pos.x+1,pos.y-(1-a)*28+1);ctx.fillStyle=f.color;ctx.fillText(f.text,pos.x,pos.y-(1-a)*28);}ctx.globalAlpha=1;
- /* MINIMAPA */
  {
   const mw=Math.min(170,W*0.44),mh=mw*(COMBAT_HALF_Y/COMBAT_HALF_X);
   const mx=10,my=H-mh-100;
@@ -1508,7 +1602,7 @@ function handleMapTap(x,y){
  if(best){selectedPlanet=best;openPlanetInfo(best);}
 }
 function handleCombatTap(x,y){
- if(!combat||combat.retreating)return;const c=combat;const w=combatS2W(c,x,y);
+ if(!combat||combat.retreatOrder)return;const c=combat;const w=combatS2W(c,x,y);
  for(const s of c.player){
   if(s.hp<=0||s.arriving)continue;const ty=SHIP_TYPES[s.type];if(!ty)continue;
   const rad=Math.max(unitRadius(s)*1.2,26/(combatCS*c.cam.z));
@@ -1625,6 +1719,117 @@ document.getElementById('btnMap').onclick=()=>{
  document.getElementById('mapDot').style.display=state.intel.length?'block':'none';
 };
 document.getElementById('btnPlanet').onclick=()=>{if(combat){showToast('Najpierw zakończ walkę!');return;}openPlanetOrInfoFromFleet();};
+
+/* ===== POPRAWKI v18 ===== */
+/* 1) Unikalny design każdego statku */
+(function applyUniqueDesigns(){
+ for(const key in SHIP_TYPES){
+  const type=SHIP_TYPES[key];const D=type.design;if(!D)continue;
+  const rng=rand(hashStr(key+'_uniq_v18'));
+  const lenMult=0.93+rng()*0.14;
+  const widMult=0.88+rng()*0.24;
+  for(const part of D.main){
+   part.pts=part.pts.map(([u,v])=>{
+    const h=hashStr(key+'_p_'+Math.round(u*100)+'_'+Math.abs(Math.round(v*100)));
+    const r=rand(h);
+    const nu=u*lenMult*(0.95+r()*0.10);
+    const nv=v*widMult*(0.92+r()*0.16);
+    return [nu,nv];
+   });
+  }
+  if(!type.isFighter&&!type.isBomber&&!type.isBase&&rng()>0.55){
+   const baseU=D.bridges.length?D.bridges[0].u:-0.2;
+   D.bridges.push({u:baseU+0.18+rng()*0.15,v:(rng()-0.5)*0.35,w:0.09+rng()*0.06,h:0.14+rng()*0.08,type:'dome'});
+  }
+  if(!type.isBase&&!type.isFighter&&!type.isBomber&&D.engines.length>=2&&rng()>0.5){
+   const lastE=D.engines[D.engines.length-1];
+   D.engines.push({u:lastE.u,v:lastE.v*0.45,w:lastE.w*0.72,h:lastE.h*0.72});
+  }
+ }
+})();
+
+/* 2) Formacja z widoku floty zachowana w bitwie */
+(function overrideStartCombat(){
+ const _orig=startCombat;
+ startCombat=function(fleetIds,enemyTypes,planet,fromIntel,baseId){
+  _orig.call(this,fleetIds,enemyTypes,planet,fromIntel,baseId);
+  if(!combat)return;
+  const c=combat;
+  const playerByUid={};
+  c.player.forEach(s=>{playerByUid[s.uid]=s;});
+  const activeFleets=state.fleets.filter(f=>fleetIds.includes(f.id)&&f.ships.length>0);
+  const totalFleets=activeFleets.length;
+  const scaleF=2.5;
+  activeFleets.forEach((f,fi)=>{
+   let sumX=0,sumY=0;
+   f.ships.forEach(s=>{sumX+=(s.fx||0);sumY+=(s.fy||0);});
+   const cx=f.ships.length?sumX/f.ships.length:0;
+   const cy=f.ships.length?sumY/f.ships.length:0;
+   const fleetOffsetY=(fi-(totalFleets-1)/2)*2500;
+   f.ships.forEach(s=>{
+    const ps=playerByUid[s.uid];
+    if(!ps)return;
+    const relX=(s.fx||0)-cx;
+    const relY=(s.fy||0)-cy;
+    ps.x=clamp(COMBAT_PLAYER_X+relX*scaleF,-COMBAT_HALF_X+300,-600);
+    ps.y=clamp(relY*scaleF+fleetOffsetY,-3400,3400);
+   });
+  });
+ };
+})();
+
+/* 3) Myśliwce: start z przodu matki, sekwencyjnie */
+(function overrideSpawnUnit(){
+ const _orig=spawnUnit;
+ spawnUnit=function(parent,typeId,side){
+  const preCount=combat?combat.fighters.filter(x=>x.side===side).length:0;
+  const f=_orig.call(this,parent,typeId,side);
+  if(!f)return f;
+  const pr=unitRadius(parent);
+  const baseDist=pr+50;
+  const sideDir=(preCount%2===0?1:-1);
+  const half=Math.floor((preCount+1)/2);
+  const lateral=sideDir*half*45;
+  const ang=parent.angle||0;
+  const perp=ang+Math.PI/2;
+  f.x=parent.x+Math.cos(ang)*baseDist+Math.cos(perp)*lateral;
+  f.y=parent.y+Math.sin(ang)*baseDist+Math.sin(perp)*lateral;
+  f.arrivalDelay=0.1+preCount*0.18;
+  f.arrivalT=0;
+  f.arriving=true;
+  return f;
+ };
+})();
+
+/* 4) LaunchUnit: bez limitu 12 (do 40, hard cap 44 w spawnUnit) */
+(function overrideLaunchUnit(){
+ launchUnit=function(typeId,field,isBomber){
+  if(!combat)return;
+  let launched=0;
+  for(const s of combat.player){
+   if(s.hp<=0||s.arriving)continue;
+   const t=SHIP_TYPES[s.type];if(!t||!t.hangar)continue;
+   while((s[field]||0)>0&&launched<40){s[field]--;spawnUnit(s,typeId,'player');launched++;}
+  }
+  if(launched>0)showToast('Wysłano '+launched+' '+(isBomber?'bombowców':'myśliwców')+'!');
+  else showToast(isBomber?'Brak bombowców w garażach!':'Brak myśliwców w garażach!');
+ };
+})();
+
+/* 5) Myśliwiec-bigship: bez obrażeń od kolizji (push-apart zostaje, ale bez dmg) */
+(function overrideCombatApplyDamage(){
+ const _orig=combatApplyDamage;
+ combatApplyDamage=function(c,target,amount,source,px,py,projVx,projVy){
+  if(source&&typeof source==='object'&&source.type){
+   const tT=SHIP_TYPES[target.type];
+   const sT=SHIP_TYPES[source.type];
+   const tSmall=tT&&(tT.isFighter||tT.isBomber||target.isFighterUnit);
+   const sSmall=sT&&(sT.isFighter||sT.isBomber||source.isFighterUnit);
+   if(tSmall!==sSmall)return;
+  }
+  return _orig.call(this,c,target,amount,source,px,py,projVx,projVy);
+ };
+})();
 
 /* ===== START ===== */
 if(!loadGame())initNewGame();else{view='fleet';updateTopbar(true);}
