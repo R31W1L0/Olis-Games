@@ -1720,33 +1720,210 @@ document.getElementById('btnMap').onclick=()=>{
 };
 document.getElementById('btnPlanet').onclick=()=>{if(combat){showToast('Najpierw zakończ walkę!');return;}openPlanetOrInfoFromFleet();};
 
-/* ===== POPRAWKI v18 ===== */
-/* 1) Unikalny design każdego statku */
-(function applyUniqueDesigns(){
- for(const key in SHIP_TYPES){
-  const type=SHIP_TYPES[key];const D=type.design;if(!D)continue;
-  const rng=rand(hashStr(key+'_uniq_v18'));
-  const lenMult=0.93+rng()*0.14;
-  const widMult=0.88+rng()*0.24;
-  for(const part of D.main){
-   part.pts=part.pts.map(([u,v])=>{
-    const h=hashStr(key+'_p_'+Math.round(u*100)+'_'+Math.abs(Math.round(v*100)));
-    const r=rand(h);
-    const nu=u*lenMult*(0.95+r()*0.10);
-    const nv=v*widMult*(0.92+r()*0.16);
-    return [nu,nv];
+/* ===== POPRAWKI v19 ===== */
+/* 0) Naprawa UID, usuwanie przejętych baz z flot, blokada przejmowania baz */
+(function fixUidAndBases(){
+ const _origLoad=loadGame;
+ loadGame=function(){
+  const ok=_origLoad();
+  if(!ok||!state)return ok;
+  let maxUid=0;
+  state.fleets.forEach(f=>f.ships.forEach(s=>{if(s.uid>maxUid)maxUid=s.uid;}));
+  let nextUid=Math.max(maxUid+1,1000);
+  const seen=new Set();
+  state.fleets.forEach(f=>{
+   f.ships=f.ships.filter(s=>{const t=SHIP_TYPES[s.type];return !(t&&t.isBase);});
+   f.ships.forEach(s=>{
+    if(!s.uid||seen.has(s.uid)){s.uid=nextUid++;}
+    seen.add(s.uid);
    });
+  });
+  shipUid=nextUid;
+  state.fleets=state.fleets.filter(f=>f.ships.length>0);
+  if(!state.fleets.length){initNewGame();return true;}
+  if(!state.fleets.find(f=>f.id===state.activeFleetId))state.activeFleetId=state.fleets[0].id;
+  return ok;
+ };
+ const _origFinish=finishCombat;
+ finishCombat=function(outcome,captured){
+  if(captured&&captured.length){
+   captured=captured.filter(id=>{const t=SHIP_TYPES[id];return t&&!t.isBase;});
   }
-  if(!type.isFighter&&!type.isBomber&&!type.isBase&&rng()>0.55){
-   const baseU=D.bridges.length?D.bridges[0].u:-0.2;
-   D.bridges.push({u:baseU+0.18+rng()*0.15,v:(rng()-0.5)*0.35,w:0.09+rng()*0.06,h:0.14+rng()*0.08,type:'dome'});
-  }
-  if(!type.isBase&&!type.isFighter&&!type.isBomber&&D.engines.length>=2&&rng()>0.5){
-   const lastE=D.engines[D.engines.length-1];
-   D.engines.push({u:lastE.u,v:lastE.v*0.45,w:lastE.w*0.72,h:lastE.h*0.72});
-  }
- }
+  return _origFinish(outcome,captured);
+ };
 })();
+
+/* 1) Całkowicie nowy generator designu – unikalny dla każdego typu */
+function _v19Hash(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return h>>>0;}
+function _v19Rng(id){return rand(_v19Hash(id+'_v19'));}
+getDesign=function(type){
+ if(DESIGN_CACHE[type.id])return DESIGN_CACHE[type.id];
+ const clsKey=type.clsKey||(type.id.split('_')[1]||'corvette');
+ const vIdx=type.vIdx||0;
+ const L0=type.len||100,W0=type.wid||40;
+ const rng=_v19Rng(type.id);
+ const D={L0,W0,clsKey,vIdx,main:[],engines:[],bridges:[],guns:[],hangars:[],dmgNorm:1,tailW:.55,spinal:false};
+ const addPoly=(pts,tone)=>D.main.push({pts,tone:tone||0});
+ const symPoly=(pts,tone)=>{addPoly(pts,tone);addPoly(pts.map(([u,v])=>[u,-v]).reverse(),tone);};
+ const addHull=(top,tone)=>addPoly(fullHull(top),tone);
+
+ if(clsKey==='base'){
+  const n=10+Math.floor(rng()*6);
+  const pts=[];
+  for(let i=0;i<n;i++){const a=i/n*6.28;const rad=0.45+rng()*0.35;pts.push([Math.cos(a)*rad,Math.sin(a)*rad]);}
+  addPoly(pts,0);
+  addPoly(pts.map(([u,v])=>[u*0.62,v*0.62]),1);
+  for(let k=0;k<4;k++){
+   const a=k/4*6.28+(rng()-0.5)*0.4;
+   const inner=0.35,outer=0.95,w=0.14;
+   const cu=Math.cos(a),sv=Math.sin(a),px=-sv,py=cu;
+   const p1=[cu*inner+px*w,sv*inner+py*w],p2=[cu*outer+px*w*0.6,sv*outer+py*w*0.6],p3=[cu*outer-px*w*0.6,sv*outer-py*w*0.6],p4=[cu*inner-px*w,sv*inner-py*w];
+   addPoly([p1,p2,p3,p4],2);
+  }
+  D.engines=[];
+  D.bridges.push({u:0,v:0,w:0.18,h:0.34,type:'dome'});
+  if(rng()<0.6)D.bridges.push({u:(rng()-0.5)*0.5,v:(rng()-0.5)*0.5,w:0.12,h:0.22,type:'tower'});
+  const want=Math.min(18,8+(type.baseSize||0)*3);
+  for(let i=0;i<want;i++){const a=i/want*6.28+rng()*0.15;D.guns.push({u:Math.cos(a)*0.62,v:Math.sin(a)*0.62,prio:1});}
+ }else{
+  const isSmall=type.isFighter||type.isBomber;
+  const fam=Math.floor(rng()*4);
+  const stCount=isSmall?5+Math.floor(rng()*3):6+Math.floor(rng()*5);
+  const noseW=isSmall?0.02+rng()*0.08:0.05+rng()*0.12;
+  const midW=0.55+rng()*0.38;
+  const top=[];
+  for(let i=0;i<stCount;i++){
+   const t=i/(stCount-1);const u=1-2*t;
+   let baseW;
+   if(isSmall){baseW=noseW+(midW-noseW)*Math.sin(Math.PI*t);}
+   else if(fam===0){baseW=noseW+(midW*0.95-noseW)*Math.pow(t,0.9);}
+   else if(fam===1){baseW=noseW+(midW-noseW)*Math.pow(Math.sin(Math.PI*t),0.7);}
+   else if(fam===2){baseW=(t<0.25?midW*(0.65+t*1.3):midW*(1.1-t*0.65));}
+   else{baseW=noseW+(midW-noseW)*(0.6*Math.sin(Math.PI*t)+0.4*Math.sin(Math.PI*t*2));}
+   baseW*=0.88+rng()*0.24;
+   let w=clamp(baseW,0.04,0.92);
+   if(i===0)w=Math.max(0.02,w*0.55);
+   if(i===stCount-1)w=Math.max(0.08,w*0.75);
+   top.push([u,w]);
+  }
+  function widthAt(u){
+   for(let i=0;i<top.length-1;i++){
+    const [u1,v1]=top[i],[u2,v2]=top[i+1];
+    if(u<=u1&&u>=u2){const t=(u1-u)/((u1-u2)||1e-6);return v1+(v2-v1)*t;}
+   }
+   return top[top.length-1][1];
+  }
+  addHull(top,0);
+  addHull(top.map(([u,v])=>[u*0.82,v*0.62]),1);
+  if(!isSmall)addHull([[0.72,0.02],[0.45,0.09],[-0.45,0.14],[-0.88,0.06]],2);
+  if(!isSmall&&rng()<0.85){
+   const pods=1+Math.floor(rng()*3);
+   for(let p=0;p<pods;p++){
+    const u=-0.55+rng()*1.1;
+    const len=0.12+rng()*0.25;
+    const outW=0.18+rng()*0.35;
+    const inner=Math.max(0.05,widthAt(u)*0.55);
+    const outer=Math.min(1.0,widthAt(u)+outW);
+    const podPts=[[u-len,inner],[u+len*0.5,inner],[u+len,inner+(outer-inner)*0.55],[u+len*0.2,outer],[u-len*0.7,outer*0.9]];
+    symPoly(podPts,rng()<0.5?1:2);
+   }
+  }
+  if(isSmall){
+   symPoly([[0.2,0.25],[-0.4,0.7],[-0.6,0.95],[-0.8,0.75],[-0.4,0.3]],1);
+  }
+  let pairCount=0,center=false;
+  if(type.isFighter){if(rng()<0.35)center=true;else pairCount=1;}
+  else if(type.isBomber){pairCount=1+(rng()<0.4?1:0);center=rng()<0.3;}
+  else{
+   const basePairs=clsKey==='corvette'?1:clsKey==='frigate'?1:clsKey==='destroyer'?2:clsKey==='cruiser'?2:clsKey==='carrier'?2:clsKey==='dreadnought'?3:clsKey==='siege'?1:1;
+   pairCount=basePairs+Math.floor(rng()*2);
+   center=rng()<0.35;
+  }
+  const tailHalf=Math.max(0.12,widthAt(-0.88));
+  const ew=type.isFighter?0.09:(clsKey==='dreadnought'?0.12:0.1);
+  const eh=type.isFighter?0.16:(clsKey==='dreadnought'?0.2:0.17);
+  if(center)D.engines.push({u:-0.9,v:0,w:ew*0.8,h:eh*0.8});
+  for(let i=0;i<pairCount;i++){
+   const frac=(i+1)/(pairCount+1);
+   const v=tailHalf*frac*0.85;
+   D.engines.push({u:-0.9,v:v,w:ew,h:eh});
+   D.engines.push({u:-0.9,v:-v,w:ew,h:eh});
+  }
+  if(type.isFighter){D.bridges.push({u:0.05+rng()*0.2,v:0,w:0.12,h:0.22,type:'dome'});}
+  else if(type.isBomber){D.bridges.push({u:0.0+rng()*0.2,v:0,w:0.14,h:0.24,type:'tower'});}
+  else{
+   const bCount=1+(rng()<0.35?1:0);
+   for(let i=0;i<bCount;i++){
+    const u=-0.4+rng()*0.75;
+    const typ=['tower','dome','twin'][Math.floor(rng()*3)];
+    if(rng()<0.3&&typ!=='twin'){
+     const vv=Math.max(0.12,widthAt(u)*0.45);
+     D.bridges.push({u,v:vv,w:0.12+rng()*0.06,h:0.18+rng()*0.08,type:typ});
+     D.bridges.push({u,v:-vv,w:0.12+rng()*0.06,h:0.18+rng()*0.08,type:typ});
+    }else{
+     D.bridges.push({u,v:0,w:0.14+rng()*0.1,h:0.22+rng()*0.12,type:typ,orient:typ==='twin'?'fore':undefined});
+    }
+   }
+  }
+  if(type.hangar&&!isSmall){
+   const hN=Math.min(4,Math.max(1,Math.ceil(type.hangar/5)));
+   for(let i=0;i<hN;i++){
+    const u=-0.4+(i/Math.max(1,hN-1))*0.7;
+    const vv=Math.min(0.85,widthAt(u)*0.42);
+    D.hangars.push({u,v:vv,w:0.09,h:0.11});
+    D.hangars.push({u,v:-vv,w:0.09,h:0.11});
+   }
+  }
+  const wantGuns=Math.min(18,type.turrets||(type.isFighter?2:type.isBomber?3:6));
+  if(isSmall){
+   const u1=0.45+rng()*0.15,v1=0.28+rng()*0.12;
+   D.guns.push({u:u1,v:v1,prio:1});D.guns.push({u:u1,v:-v1,prio:1});
+   if(wantGuns>2)D.guns.push({u:0.15+rng()*0.2,v:0,prio:2});
+   if(wantGuns>3){const u2=0.05+rng()*0.15;D.guns.push({u:u2,v:0.2,prio:1});D.guns.push({u:u2,v:-0.2,prio:1});}
+  }else{
+   const pairs=Math.floor(wantGuns/2);
+   for(let i=0;i<pairs;i++){
+    const u=-0.65+(i/Math.max(1,pairs-1))*1.25+(rng()-0.5)*0.06;
+    const wAt=widthAt(u);
+    const v=Math.max(0.1,wAt*(0.55+rng()*0.15));
+    const prio=(i%2===0?2:1);
+    D.guns.push({u,v,prio});D.guns.push({u,v:-v,prio});
+   }
+   if(wantGuns%2===1){const u=0.1+rng()*0.45;D.guns.push({u,v:0,prio:3});}
+  }
+  if(D.guns.length>wantGuns)D.guns=D.guns.slice(0,wantGuns);
+ }
+
+ let sizeList;
+ if(type.isBase){const bs=type.baseSize||0;sizeList=bs===0?['s','s','m','m','m','l']:bs===1?['s','s','m','m','m','l','l','l','xl']:bs===2?['s','m','m','m','l','l','l','l','xl','xl']:['s','s','m','m','l','l','l','l','xl','xl','xl','xl'];}
+ else if(type.unique)sizeList=['s','s','m','m','m','l','l','l','l','l','xl','xl','xl','xl','xl','xl'];
+ else if(type.isFighter)sizeList=['s','s'];
+ else if(type.isBomber)sizeList=['s','m','m'];
+ else if(clsKey==='corvette')sizeList=['s','s','m','m'];
+ else if(clsKey==='frigate')sizeList=['s','s','m','m','m','l','l'];
+ else if(clsKey==='destroyer')sizeList=['s','m','m','m','l','l','l','xl','xl'];
+ else if(clsKey==='cruiser')sizeList=['s','s','m','m','m','l','l','l','l','xl','xl','xl'];
+ else if(clsKey==='carrier')sizeList=['s','s','s','m','m','m','l','l'];
+ else if(clsKey==='dreadnought')sizeList=['s','s','m','m','l','l','l','l','xl','xl','xl','xl','xl','xl'];
+ else if(clsKey==='siege')sizeList=['s','m','m','xl','xl','xl'];
+ else sizeList=['s','m','m','l','xl'];
+ while(sizeList.length<D.guns.length)sizeList.push('m');
+ while(sizeList.length>D.guns.length)sizeList.pop();
+ D.guns.sort((a,b)=>(b.prio||0)-(a.prio||0));
+ sizeList.sort((a,b)=>GUN_STATS[b].dmgMult-GUN_STATS[a].dmgMult);
+ D.guns.forEach((g,i)=>{
+  const sz=sizeList[i]||'m';g.size=sz;const st=GUN_STATS[sz];
+  g.dmgMult=st.dmgMult;g.cdMult=st.cdMult;g.rangeMult=st.rangeMult;g.projSize=st.projSize;g.turn=st.turn;g.szFactor=st.szFactor;
+  g.barrels=sz==='s'?1:sz==='m'?(rng()<0.4?2:1):sz==='l'?(2+Math.floor(rng()*2)):(3+Math.floor(rng()*2));
+ });
+ const totalPower=D.guns.reduce((a,g)=>a+g.dmgMult/g.cdMult,0)||1;
+ D.dmgNorm=2.2/totalPower;
+ if(!D.bridges.length)D.bridges.push({u:-0.3,v:0,w:0.18,h:0.28,type:'tower'});
+ DESIGN_CACHE[type.id]=D;type.design=D;return D;
+};
+for(const k in DESIGN_CACHE)delete DESIGN_CACHE[k];
+for(const k in SHIP_TYPES)SHIP_TYPES[k].design=null;
+attachDesigns();
 
 /* 2) Formacja z widoku floty zachowana w bitwie */
 (function overrideStartCombat(){
@@ -1767,10 +1944,8 @@ document.getElementById('btnPlanet').onclick=()=>{if(combat){showToast('Najpierw
    const cy=f.ships.length?sumY/f.ships.length:0;
    const fleetOffsetY=(fi-(totalFleets-1)/2)*2500;
    f.ships.forEach(s=>{
-    const ps=playerByUid[s.uid];
-    if(!ps)return;
-    const relX=(s.fx||0)-cx;
-    const relY=(s.fy||0)-cy;
+    const ps=playerByUid[s.uid];if(!ps)return;
+    const relX=(s.fx||0)-cx,relY=(s.fy||0)-cy;
     ps.x=clamp(COMBAT_PLAYER_X+relX*scaleF,-COMBAT_HALF_X+300,-600);
     ps.y=clamp(relY*scaleF+fleetOffsetY,-3400,3400);
    });
@@ -1816,7 +1991,7 @@ document.getElementById('btnPlanet').onclick=()=>{if(combat){showToast('Najpierw
  };
 })();
 
-/* 5) Myśliwiec-bigship: bez obrażeń od kolizji (push-apart zostaje, ale bez dmg) */
+/* 5) Myśliwiec ↔ duży statek: bez obrażeń od kolizji */
 (function overrideCombatApplyDamage(){
  const _orig=combatApplyDamage;
  combatApplyDamage=function(c,target,amount,source,px,py,projVx,projVy){
