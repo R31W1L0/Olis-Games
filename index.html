@@ -3220,6 +3220,404 @@ window.updateCombat = function(dt){
 
 })();
 /* ===== KONIEC v21b-2 ===== */
+  /* ===== START v21b-2b ===== */
+(function v21b2bFix(){
+
+const R_MULT = 5.0;  // zasięg +25% (było 4.0)
+
+window.updateCombat = function(dt){
+  if(!combat || combat.paused) return;
+  const c = combat; c.t += dt;
+
+  // [retreatOrder]
+  if(c.retreatOrder){
+    const ro = c.retreatOrder; ro.timer += dt;
+    if(ro.phase === 'turn'){
+      let allTurned = true;
+      for(const s of c.player){if(s.hp<=0||s.arriving)continue;let da=ro.angle-s.angle;while(da>Math.PI)da-=6.28;while(da<-Math.PI)da+=6.28;if(Math.abs(da)>.2){allTurned=false;break;}}
+      if((allTurned&&ro.timer>=2)||ro.timer>=7){ro.phase='charge';ro.timer=0;showToast('Hipernapęd aktywowany! 15s do skoku!');}
+    }else if(ro.phase === 'charge'){
+      if(ro.timer>=ro.chargeTimer){ro.phase='jump';ro.timer=0;c.player.forEach(s=>{if(s.hp>0){s.jumpingOut=true;s.jumpOutT=0;}});showToast('Skok w nadprzestrzeń!');}
+    }else if(ro.phase === 'jump'){
+      c.player.forEach(s=>{if(s.jumpingOut)s.jumpOutT=Math.min(1,ro.timer/1.1);});
+      if(ro.timer>=1.25){finishCombat('retreat');return;}
+    }
+  }
+
+  const pMain = c.player.filter(s => s.hp > 0), eMain = c.enemy.filter(s => s.hp > 0 && !s.escaped);
+  const pF = c.fighters.filter(s => s.side === 'player' && s.hp > 0), eF = c.fighters.filter(s => s.side === 'enemy' && s.hp > 0);
+  if(eMain.length === 0 && eF.length === 0){const anyEsc=c.enemy.some(e=>e.escaped);finishCombat(anyEsc?'escaped':'victory');return;}
+  if(pMain.length === 0 && pF.length === 0){finishCombat('defeat');return;}
+
+  // [kapitulacja]
+  if(!c.enemyFlee && !c.offered && !c.declined && eMain.length > 0 && pMain.length > 0){
+    const ePow = eMain.reduce((a,s)=>a+s.hp+(s.shield||0),0), pPow = pMain.concat(pF).reduce((a,s)=>a+s.hp+(s.shield||0),0);
+    if(ePow < c.initialEnemyHp*.28 && pPow > ePow*1.5 && eMain.length <= 10){
+      c.offered = true; const roll = Math.random();
+      if(roll < .30){c.paused=true;const captured=eMain.map(s=>s.type);showModal('Wróg proponuje kapitulację!','Dowódca Hegemoni widzi, że przegrał. Możesz przejąć '+captured.length+' statków wroga albo walczyć dalej.',[{label:'Przyjmij kapitulację',cls:'success',fn:()=>{c.paused=false;finishCombat('victory',captured);}},{label:'Odrzuć — walcz do końca',cls:'danger',fn:()=>{c.declined=true;c.paused=false;}}]);return;}
+      else if(roll < .65){const px=pMain.reduce((a,s)=>a+s.x,0)/pMain.length,py=pMain.reduce((a,s)=>a+s.y,0)/pMain.length,ex=eMain.reduce((a,s)=>a+s.x,0)/eMain.length,ey=eMain.reduce((a,s)=>a+s.y,0)/eMain.length;const fleeAngle=Math.atan2(ey-py,ex-px);c.enemyFlee={phase:'turn',timer:0,chargeTimer:15,angle:fleeAngle};showToast('Wróg próbuje uciec! Zatrzymaj ich!');}
+      else{c.declined=true;showToast('Wróg walczy do końca!');}
+    }
+  }
+
+  // [enemyFlee]
+  if(c.enemyFlee){
+    const ef = c.enemyFlee; ef.timer += dt;
+    if(ef.phase === 'turn'){
+      const live = c.enemy.filter(s => s.hp > 0 && !s.escaped); let allTurned = live.length > 0;
+      for(const s of live){const ty=SHIP_TYPES[s.type];if(!ty||ty.isBase)continue;let da=ef.angle-s.angle;while(da>Math.PI)da-=6.28;while(da<-Math.PI)da+=6.28;if(Math.abs(da)>.2){allTurned=false;break;}}
+      if((allTurned&&ef.timer>=2)||ef.timer>=7){ef.phase='charge';ef.timer=0;showToast('Wróg aktywował hipernapęd! 15s!');}
+    }else if(ef.phase === 'charge' && ef.timer >= ef.chargeTimer){
+      let anyEsc = false; for(const s of c.enemy){if(s.hp>0&&!s.escaped&&!SHIP_TYPES[s.type].isBase){s.escaped=true;s.hp=0;anyEsc=true;}}
+      const remaining = c.enemy.filter(s => s.hp > 0 && !s.escaped);
+      if(remaining.length === 0){finishCombat(anyEsc?'escaped':'victory');return;}else{c.enemyFlee=null;c.declined=true;showToast('Wrogie okręty uciekły! Bazy pozostały.');}
+    }
+  }
+
+  // [carrierTimer]
+  c.carrierTimer -= dt;
+  if(c.carrierTimer <= 0){c.carrierTimer=9;const carriers=c.enemy.filter(e=>e.hp>0&&!e.escaped&&SHIP_TYPES[e.type]&&SHIP_TYPES[e.type].carrier);if(carriers.length){const c0=carriers[Math.floor(Math.random()*carriers.length)];for(let k=0;k<2;k++)spawnUnit(c0,k%2?EN_B:EN_F,'enemy');}}
+
+  const all = c.player.concat(c.enemy, c.fighters);
+  for(const s of all){if(s.hitFlash>0){s.hitFlash-=dt*1.6;if(s.hitFlash<0)s.hitFlash=0;}}
+
+  // [kotwice korwet]
+  if(typeof assignKorvetaAnchors === 'function') assignKorvetaAnchors(c);
+
+  for(const s of all){
+    if(s.hp<=0||s.escaped)continue;
+
+    // [FAST ARRIVAL] myśliwce/bombowce 0.4s, reszta 1.2s
+    if(s.arriving){
+      if(s.arrivalDelay>0){s.arrivalDelay-=dt;continue;}
+      const arrTime = s.isFighterUnit ? 0.4 : 1.2;
+      s.arrivalT += dt/arrTime;
+      if(s.arrivalT>=1){s.arrivalT=1;s.arriving=false;}
+      continue;
+    }
+    if(s.engineDisabledT>0){s.engineDisabledT-=dt;if(s.engineDisabledT<0)s.engineDisabledT=0;}
+
+    // [RETURNING — z anulowaniem gdy pojawią się wrogowie]
+    if(s.isFighterUnit && s.returning && s.side === 'player'){
+      const enemiesCheck = c.enemy.filter(e=>e.hp>0&&!e.escaped).concat(c.fighters.filter(f=>f.side==='enemy'&&f.hp>0));
+      const canAttack = pickCombatTarget(s, enemiesCheck, c);
+      if(canAttack){
+        s.returning = false;
+        // fall through — atakuje
+      } else {
+        let parent = c.player.find(p => p.uid === s.parentUid && p.hp > 0);
+        if(!parent) parent = c.player.find(p => p.hp > 0 && SHIP_TYPES[p.type] && SHIP_TYPES[p.type].hangar);
+        if(parent){
+          const pdx = parent.x - s.x, pdy = parent.y - s.y, pd = Math.hypot(pdx, pdy);
+          if(pd < 90){const fty=SHIP_TYPES[s.type];if(fty&&fty.isBomber)parent.hangarBombers=(parent.hangarBombers||0)+1;else parent.hangarFighters=(parent.hangarFighters||0)+1;s.hp=0;continue;}
+          const pang = Math.atan2(pdy, pdx); s.angle = pang;
+          const rspd = ((SHIP_TYPES[s.type].speed||150)*COMBAT_FAST_SPEED_MULT)*0.7;
+          s.vx = Math.cos(pang)*rspd; s.vy = Math.sin(pang)*rspd;
+          s.x += s.vx*dt; s.y += s.vy*dt; continue;
+        }else{s.returning = false;}
+      }
+    }
+
+    const ty = SHIP_TYPES[s.type]; if(!ty) continue;
+    const des = ty.design || getDesign(ty);
+    const enemies = s.side === 'player'
+      ? c.enemy.filter(e=>e.hp>0&&!e.escaped).concat(c.fighters.filter(f=>f.side==='enemy'&&f.hp>0))
+      : c.player.filter(p=>p.hp>0).concat(c.fighters.filter(f=>f.side==='player'&&f.hp>0));
+    if(!enemies.length){
+      if(s.isFighterUnit && s.side === 'player'){s.returning = true;}
+      s.vx = 0; s.vy = 0; continue;
+    }
+    let target = null;
+    if(s.side==='player'&&s.orderTarget){target=enemies.find(e=>e.uid===s.orderTarget)||null;if(!target)s.orderTarget=null;}
+    if(!target&&s.side==='player'&&c.focus)target=enemies.find(e=>e.uid===c.focus)||null;
+    if(!target)target=pickCombatTarget(s,enemies,c);
+    if(!target){
+      if(s.isFighterUnit && s.side === 'player'){s.returning = true;}
+      s.vx = 0; s.vy = 0; continue;
+    }
+
+    const dx = target.x - s.x, dy = target.y - s.y, dist = Math.hypot(dx, dy) || 1, aim = Math.atan2(dy, dx);
+    const maxR2All = des.guns.reduce((a,g) => Math.max(a, (ty.range||200)*(GUN_STATS[g.size]||GUN_STATS.m).rangeMult*R_MULT), 0);
+    const isSmallShip = ty.isFighter || ty.isBomber;
+    let moveAngle = aim, moveSpeed = 0;
+    const canMove = s.engineDisabledT <= 0;
+
+    if(canMove){
+      if(s.side==='enemy'&&c.enemyFlee){const ef=c.enemyFlee;moveAngle=ef.angle;moveSpeed=ef.phase==='charge'?1.35:.1;}
+      else if(s.side==='player'&&s.moveTo){
+        const mx=s.moveTo.x-s.x,my=s.moveTo.y-s.y,md=Math.hypot(mx,my);
+        if(md<40){s.moveTo=null;s.manualHold=true;}
+        else{moveAngle=Math.atan2(my,mx);moveSpeed=.9;}
+      }else if(s.side==='player'&&!s.manualHold&&!ty.isBase){
+        // [FIX] Myśliwce/bombowce gracza: ZAWSZE atakują (bez NAPRZÓD)
+        if(ty.isFighter||ty.isBomber){
+          moveAngle = aim; moveSpeed = 1;
+          const circleR = maxR2All * 0.60;
+          if(dist < circleR){
+            const side = s.flankSide || ((s.uid%2)?1:-1);
+            moveAngle = aim + side*Math.PI*0.55;
+          }
+          if(dist < maxR2All * 0.30){
+            moveAngle = aim + Math.PI;  // cofnij się
+          }
+        } else if(c.orders.moving){
+          // [FIX] Duże statki gracza: tylko z NAPRZÓD
+          const stopRange = maxR2All * 0.85;
+          if(dist > stopRange){moveAngle = aim; moveSpeed = 1;}
+        }
+      }
+
+      // [WROGOWIE — arc 60% + backoff]
+      if(s.side==='enemy'&&!c.enemyFlee&&!ty.isBase){
+        const role = s.role || 'guard';
+        if(ty.isFighter||ty.isBomber){
+          moveAngle = aim; moveSpeed = 1;
+          const circleR = maxR2All * 0.60;  // było 0.45
+          if(dist < circleR){
+            const side = s.flankSide || ((s.uid%2)?1:-1);
+            moveAngle = aim + side*Math.PI*0.55;
+          }
+          if(dist < maxR2All * 0.30){
+            moveAngle = aim + Math.PI;  // cofnij się
+          }
+        }
+        else if(role === 'charge'){ if(dist > maxR2All*0.82){ moveAngle = aim; moveSpeed = 1; } }
+        else if(role === 'flank'){
+          let pcx=0,pcy=0,pc=0;for(const p of c.player){if(p.hp>0&&!p.arriving){pcx+=p.x;pcy+=p.y;pc++;}}
+          if(pc){pcx/=pc;pcy/=pc;}
+          const side = s.flankSide || 1;
+          const fx = pcx+300, fy = pcy+side*Math.min(2500,COMBAT_HALF_Y*0.55);
+          const fd = Math.hypot(fx-s.x,fy-s.y);
+          if(fd > 420){moveAngle = Math.atan2(fy-s.y,fx-s.x); moveSpeed = 1;}
+          else if(dist > maxR2All*0.82){moveAngle = aim; moveSpeed = 1;}
+        }else{
+          const ax = s.anchorX !== undefined ? s.anchorX : s.x;
+          const ay = s.anchorY !== undefined ? s.anchorY : s.y;
+          const adx = ax-s.x, ady = ay-s.y, ad = Math.hypot(adx,ady);
+          if(ad > 180){moveAngle = Math.atan2(ady,adx); moveSpeed = Math.min(.45, ad/500);}
+        }
+      }
+
+      // [retreatOrder movement]
+      if(s.side==='player'&&c.retreatOrder&&!ty.isBase){
+        const ro = c.retreatOrder;
+        if(ro.phase === 'turn'){moveAngle = ro.angle; moveSpeed = .18;}
+        else if(ro.phase === 'charge'){moveAngle = ro.angle; moveSpeed = .06;}
+        else if(ro.phase === 'jump'){moveAngle = ro.angle; moveSpeed = 0;}
+      }
+
+      // [korveta override — z v21b-2]
+      if(typeof isKorveta === 'function' && isKorveta(s) && !ty.isBase && !s.moveTo){
+        const isSpecial = (s.side==='player' && c.retreatOrder) || (s.side==='enemy' && c.enemyFlee);
+        if(!isSpecial && typeof korvetaMovement === 'function'){
+          const kr = korvetaMovement(s, c, enemies, aim, maxR2All);
+          moveAngle = kr.angle;
+          moveSpeed = kr.speed;
+        }
+      }
+    }
+
+    // [CRAWL MIN]
+    if(moveSpeed > 0.02 && moveSpeed < 0.12){
+      const inSpecialSlow = (s.side==='player'&&c.retreatOrder&&c.retreatOrder.phase==='charge') || (s.side==='enemy'&&c.enemyFlee&&c.enemyFlee.phase==='turn');
+      if(!inSpecialSlow) moveSpeed = 0.12;
+    }
+
+    // [REPULSJA — siła zmniejszona 1.6 → 1.2]
+    let repX = 0, repY = 0;
+    const avoidR = (unitRadius(s)+80)*2.6;
+    const sRank = shipRank(s);
+    for(const o of all){
+      if(o===s||o.hp<=0||o.escaped)continue;
+      const oRank = shipRank(o);
+      if(sRank>=2 && oRank<2) continue;
+      const odx = s.x-o.x, ody = s.y-o.y, od = Math.hypot(odx,ody);
+      if(od<avoidR && od>0.001){const str=(avoidR-od)/avoidR; repX+=(odx/od)*str; repY+=(ody/od)*str;}
+    }
+    if(c.obstacles)for(const ob of c.obstacles){
+      const odx=s.x-ob.x,ody=s.y-ob.y,od=Math.hypot(odx,ody);
+      const rr=ob.r+unitRadius(s)+90;
+      if(od<rr&&od>0.001){const str=(rr-od)/rr*2.4;repX+=(odx/od)*str;repY+=(ody/od)*str;}
+    }
+    if(moveSpeed>0||Math.hypot(repX,repY)>0.01){
+      let mvx = Math.cos(moveAngle)*moveSpeed, mvy = Math.sin(moveAngle)*moveSpeed;
+      mvx += repX*1.2; mvy += repY*1.2;  // było 1.6
+      const mag = Math.hypot(mvx,mvy);
+      if(mag>0.001){moveAngle = Math.atan2(mvy,mvx); moveSpeed = Math.min(1.25, mag);}
+    }
+
+    // [STEERING]
+    const speedMult = isSmallShip ? COMBAT_FAST_SPEED_MULT : COMBAT_SPEED_MULT;
+    const spd = (ty.speed||100)*speedMult;
+    if(ty.isBase){
+      s.angle = Math.PI;
+    }else if(moveSpeed > 0.02){
+      const currentSpeed = Math.hypot(s.vx||0, s.vy||0);
+      const minTurnSpeed = spd*0.15;
+      if(currentSpeed >= minTurnSpeed){
+        let da = moveAngle - s.angle;
+        while(da>Math.PI)da-=6.28; while(da<-Math.PI)da+=6.28;
+        const tr = ty.isFighter ? 2.2 : (ty.isBomber ? 1.5 : 1.8);
+        s.angle += Math.sign(da)*Math.min(Math.abs(da), tr*dt);
+      }
+    }
+
+    if(moveSpeed>0.02&&canMove){
+      s.vx = Math.cos(s.angle)*moveSpeed*spd;
+      s.vy = Math.sin(s.angle)*moveSpeed*spd;
+      s.x += s.vx*dt; s.y += s.vy*dt;
+    }else{s.vx=0;s.vy=0;}
+    s.x = clamp(s.x, -COMBAT_HALF_X+100, COMBAT_HALF_X-100);
+    s.y = clamp(s.y, -COMBAT_HALF_Y+100, COMBAT_HALF_Y-100);
+
+    // [DZIAŁA]
+    const fullPx = combatShipFullPx(ty), sc = fullPx/(ty.len||100);
+    const Lpx = (ty.len||100)*sc*.5, WdPx = (ty.wid||40)*sc*.5;
+    const Lu = Lpx/Math.max(.1,combatCS), Wdu = WdPx/Math.max(.1,combatCS);
+    const canFire = !(s.side==='enemy'&&c.enemyFlee)&&!(s.side==='player'&&c.orders.holdFire)&&!(s.side==='player'&&c.retreatOrder&&c.retreatOrder.phase==='jump');
+    for(let gi=0;gi<des.guns.length;gi++){
+      const g = des.guns[gi], st = GUN_STATS[g.size]||GUN_STATS.m;
+      const gx = s.x + Math.cos(s.angle)*g.u*Lu - Math.sin(s.angle)*g.v*Wdu;
+      const gy = s.y + Math.sin(s.angle)*g.u*Lu + Math.cos(s.angle)*g.v*Wdu;
+      let gt = target;
+      const preferFB = g.size === 's' || (typeof isKorveta === 'function' && isKorveta(s) && !s.orderTarget);
+      if(preferFB){
+        let bestF = null, bd = Infinity;
+        const fr = (ty.range||200)*st.rangeMult*R_MULT*1.05;
+        for(const f of enemies){
+          if(!(SHIP_TYPES[f.type]&&(SHIP_TYPES[f.type].isFighter||SHIP_TYPES[f.type].isBomber)))continue;
+          const d = Math.hypot(f.x-gx, f.y-gy);
+          if(d<bd && d<fr){ bd = d; bestF = f; }
+        }
+        if(bestF) gt = bestF;
+      }
+      if(!gt) continue;
+      const gdx = gt.x-gx, gdy = gt.y-gy, gdist = Math.hypot(gdx,gdy)||1, gaim = Math.atan2(gdy,gdx);
+      if(s.gunAngles&&s.gunAngles[gi]!==undefined){let da=gaim-s.gunAngles[gi];while(da>Math.PI)da-=6.28;while(da<-Math.PI)da+=6.28;s.gunAngles[gi]+=Math.sign(da)*Math.min(Math.abs(da),st.turn*dt);}
+      if(s.gunCds&&s.gunCds[gi]!==undefined) s.gunCds[gi] -= dt;
+      if(s.gunRecoil&&s.gunRecoil[gi]>0) s.gunRecoil[gi] = Math.max(0, s.gunRecoil[gi]-dt*3.5);
+      const maxR2 = (ty.range||200)*st.rangeMult*R_MULT*.95;
+      if(canFire && gdist < maxR2 && s.gunCds && s.gunCds[gi] <= 0){
+        const aimErr = Math.abs((((s.gunAngles[gi]-gaim)+Math.PI*3)%(Math.PI*2))-Math.PI);
+        if(aimErr < .35){
+          const cdBase = (1/(ty.rate||1))*st.cdMult*GUN_CD_MULT;
+          s.gunCds[gi] = cdBase*(.9+Math.random()*.18);
+          if(s.gunRecoil) s.gunRecoil[gi] = 1;
+          const dmgTotal = (ty.dmg||5)*des.dmgNorm*st.dmgMult*GUN_DMG_MULT;
+          const shots = g.barrels || 1;
+          const baseR = Math.max(2, Math.min(Lu,Wdu)*0.11*st.szFactor);
+          const bWidth = Math.max(1.4, baseR*(g.size==='s'?.28:.34));
+          const sep = g.size==='s'?bWidth*1.3:Math.max(1.6,baseR*.42);
+          const bLen = Math.max(4, Math.min(Lu,Wdu)*0.32*st.szFactor+(g.size==='xl'?Lu*.14:0));
+          const worldA = s.gunAngles[gi];
+          for(let b=0;b<shots;b++){
+            const offY = (b-(shots-1)/2)*sep;
+            const bx = gx + Math.cos(worldA)*bLen - Math.sin(worldA)*offY;
+            const by = gy + Math.sin(worldA)*bLen + Math.cos(worldA)*offY;
+            const spread = (Math.random()-.5)*.035;
+            const vx = Math.cos(gaim+spread)*COMBAT_PROJ_SPEED, vy = Math.sin(gaim+spread)*COMBAT_PROJ_SPEED;
+            c.projectiles.push({x:bx,y:by,vx,vy,dmg:dmgTotal/shots,side:s.side,life:4.5,color:s.side==='player'?'#38bdf8':'#fb923c',size:st.projSize});
+            c.particles.push({x:bx,y:by,vx:Math.cos(gaim)*80,vy:Math.sin(gaim)*80,life:.2,color:s.side==='player'?'#bae6fd':'#fed7aa',size:2.4*st.projSize});
+            c.particles.push({x:bx,y:by,vx:0,vy:0,life:.1,color:'#ffffff',size:3.4*st.projSize});
+          }
+        }
+      }
+    }
+    if(s.maxShield>0) s.shield = Math.min(s.maxShield, s.shield + s.maxShield*.012*dt);
+  }
+
+  // [SEPARACJA]
+  for(let iter=0;iter<3;iter++){
+    for(let i=0;i<all.length;i++){
+      const a = all[i]; if(a.hp<=0||a.escaped||a.arriving)continue;
+      const aImm = isShipImmovable(a); const ra = unitRadius(a);
+      const rankA = shipRank(a);
+      for(let j=i+1;j<all.length;j++){
+        const b = all[j]; if(b.hp<=0||b.escaped||b.arriving)continue;
+        const bImm = isShipImmovable(b); const rb = unitRadius(b);
+        const rankB = shipRank(b);
+        const dx = b.x-a.x, dy = b.y-a.y; let d = Math.hypot(dx,dy); if(d<0.001)d=0.001;
+        const minD = ra+rb+2;
+        if(d<minD){
+          const overlap = minD-d, nx = dx/d, ny = dy/d;
+          if(aImm&&bImm){}
+          else if(aImm){ b.x+=nx*overlap; b.y+=ny*overlap; }
+          else if(bImm){ a.x-=nx*overlap; a.y-=ny*overlap; }
+          else{ const push = overlap*.5; a.x-=nx*push; a.y-=ny*push; b.x+=nx*push; b.y+=ny*push; }
+          if(iter===0 && overlap>10){
+            const closing = (b.vx-a.vx)*nx+(b.vy-a.vy)*ny;
+            if(closing<0){
+              const intensity = Math.abs(closing)*.1+overlap*.35;
+              if(intensity>2){
+                const mx = (a.x+b.x)/2, my = (a.y+b.y)/2;
+                let dmgA=0, dmgB=0;
+                if(aImm&&bImm){dmgA=0;dmgB=0;}
+                else if(aImm){dmgA=0;dmgB=intensity;}
+                else if(bImm){dmgA=intensity;dmgB=0;}
+                else if(rankA>rankB){dmgA=intensity*0.1;dmgB=intensity;}
+                else if(rankB>rankA){dmgA=intensity;dmgB=intensity*0.1;}
+                else{dmgA=intensity*(rb/(ra+rb));dmgB=intensity*(ra/(ra+rb));}
+                if(rankA===0&&rankB>=2&&intensity>5){dmgA=Math.max(dmgA,a.hp+(a.shield||0));}
+                if(rankB===0&&rankA>=2&&intensity>5){dmgB=Math.max(dmgB,b.hp+(b.shield||0));}
+                if(aImm&&rankB===1&&intensity>5){dmgB=intensity*3;}
+                if(bImm&&rankA===1&&intensity>5){dmgA=intensity*3;}
+                if(dmgA>0) combatApplyDamage(c,a,dmgA,b,mx,my,-nx,-ny);
+                if(dmgB>0) combatApplyDamage(c,b,dmgB,a,mx,my,nx,ny);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // [OBSTACLES]
+  if(c.obstacles){
+    for(const s of all){
+      if(s.hp<=0||s.escaped||s.arriving)continue;
+      if(isShipImmovable(s)) continue;
+      const rs = unitRadius(s);
+      for(const ob of c.obstacles){
+        const dx=s.x-ob.x,dy=s.y-ob.y;let d=Math.hypot(dx,dy);if(d<0.001)d=0.001;
+        const minD=rs+ob.r;
+        if(d<minD){
+          const nx=dx/d,ny=dy/d,push=minD-d;
+          s.x+=nx*push;s.y+=ny*push;
+          const closing=-(s.vx*nx+s.vy*ny);
+          if(closing>4){
+            const ty=SHIP_TYPES[s.type];const isSmall=ty&&(ty.isFighter||ty.isBomber);
+            let dmg=closing*0.35*(isSmall?2.6:1);
+            if(ob.type==='asteroid')dmg*=1.25;
+            if(dmg>1)combatApplyDamage(c,s,dmg,null,s.x,s.y);
+            s.vx*=.25;s.vy*=.25;
+          }
+        }
+      }
+    }
+  }
+
+  for(const s of all){if(s.hp>0&&!s.escaped){s.x=clamp(s.x,-COMBAT_HALF_X+90,COMBAT_HALF_X-90);s.y=clamp(s.y,-COMBAT_HALF_Y+90,COMBAT_HALF_Y-90);}}
+
+  // [PROJECTILES]
+  for(let i=c.projectiles.length-1;i>=0;i--){
+    const p=c.projectiles[i];p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;if(p.life<=0){c.projectiles.splice(i,1);continue;}
+    let blocked=false;
+    if(c.obstacles)for(const ob of c.obstacles){if(Math.hypot(p.x-ob.x,p.y-ob.y)<ob.r){c.particles.push({x:p.x,y:p.y,vx:(Math.random()-.5)*80,vy:(Math.random()-.5)*80,life:.25,color:'#a8a29e',size:1});blocked=true;break;}}
+    if(blocked){c.projectiles.splice(i,1);continue;}
+    const targets=p.side==='player'?c.enemy.filter(e=>e.hp>0&&!e.escaped).concat(c.fighters.filter(f=>f.side==='enemy'&&f.hp>0)):c.player.filter(e=>e.hp>0).concat(c.fighters.filter(f=>f.side==='player'&&f.hp>0));
+    for(const tg of targets){
+      if(tg.hp<=0||tg.arriving)continue;const tt=SHIP_TYPES[tg.type];if(!tt)continue;
+      const hitR=tt.isBase?Math.max(46,(tt.len||60)*(tt.scale||1)*.3):(tt.isFighter?16:Math.max(18,(tt.len||60)*.12));
+      if(Math.hypot(tg.x-p.x,tg.y-p.y)<hitR){combatApplyDamage(c,tg,p.dmg,p.side,p.x,p.y,p.vx,p.vy);c.projectiles.splice(i,1);break;}
+    }
+  }
+
+  for(let i=c.particles.length-1;i>=0;i--){const pt=c.particles[i];pt.x+=pt.vx*dt;pt.y+=pt.vy*dt;pt.life-=dt;if(pt.life<=0)c.particles.splice(i,1);}
+  for(let i=c.floaters.length-1;i>=0;i--){const f=c.floaters[i];f.life-=dt;if(f.life<=0)c.floaters.splice(i,1);}
+};
+
+})();
+/* ===== KONIEC v21b-2b ===== */
 </script>
 </body>
 </html>
