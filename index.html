@@ -2677,6 +2677,88 @@ window.updateCombat=function(dt){
 };
 })();
 /* ===== KONIEC v21a-1 ===== */
+  /* ===== START v21b-1 ===== */
+(function v21bMoreFightersBombers(){
+
+// === Nowa buildFormation (więcej F/B na każdym tierze) ===
+function buildFormation(r, tier){
+  const list = [];
+  if(tier === 0){
+    // 1-2 korwety + 4 myśliwce + 2 bombowce
+    list.push(enemyType('corvette', tier, r));
+    if(r() > 0.35) list.push(enemyType('corvette', tier, r));
+    for(let i = 0; i < 4; i++) list.push(enemyType('fighter', tier, r));
+    for(let i = 0; i < 2; i++) list.push(enemyType('bomber', tier, r));
+  } else if(tier === 1){
+    // 1-2 fregaty + 2 korwety + 8 myśliwców + 4 bombowce
+    list.push(enemyType('frigate', tier, r));
+    list.push(enemyType('corvette', tier, r), enemyType('corvette', tier, r));
+    if(r() > 0.7) list.push(enemyType('frigate', tier, r));
+    for(let i = 0; i < 8; i++) list.push(enemyType('fighter', tier, r));
+    for(let i = 0; i < 4; i++) list.push(enemyType('bomber', tier, r));
+  } else {
+    // tier 2: duże okręty + 12F + 8B + opcjonalne
+    list.push(enemyType('destroyer', tier, r));
+    list.push(enemyType('frigate', tier, r), enemyType('frigate', tier, r));
+    list.push(enemyType('corvette', tier, r), enemyType('corvette', tier, r));
+    for(let i = 0; i < 12; i++) list.push(enemyType('fighter', tier, r));
+    for(let i = 0; i < 8; i++) list.push(enemyType('bomber', tier, r));
+    if(r() > 0.65) list.push(enemyType('destroyer', tier, r));
+    if(r() > 0.80) list.push(enemyType('cruiser', tier, r));
+    if(r() > 0.88) list.push(enemyType('carrier', tier, r));
+    if(r() > 0.94) list.push(ENEMY_UNIQ[Math.floor(r() * ENEMY_UNIQ.length)]);
+  }
+  return list;
+}
+window.buildFormation = buildFormation;
+
+// === Nowa buildBaseGarrison ===
+// Placówka: 4F+2B, Stacja: 8F+4B, Cytadela: 12F+8B, Forteca: 18F+12B (+50%)
+function buildBaseGarrison(base){
+  const typeId = BASE_UNITS[base.size];
+  const r = rand(base.garrisonSeed || base.id*131+7);
+  const tier = base.size===0 ? 0 : base.size===1 ? 1 : 2;
+  const list = [typeId, ...buildFormation(r, tier)];
+  if(base.size === 3){
+    // Forteca: +50% ponad tier 2 (extra 6F + 4B)
+    for(let i = 0; i < 6; i++) list.push(enemyType('fighter', tier, r));
+    for(let i = 0; i < 4; i++) list.push(enemyType('bomber', tier, r));
+  }
+  return list;
+}
+window.buildBaseGarrison = buildBaseGarrison;
+
+// === Nowy spawnUnit (limit 80 zamiast 44) ===
+window.spawnUnit = function(parent, typeId, side){
+  if(!combat) return null;
+  if(combat.fighters.length >= 80) return null;
+  const t = SHIP_TYPES[typeId]; if(!t) return null;
+  const f = makeShip(typeId); if(!f) return null;
+  const des = t.design || getDesign(t);
+  f.side = side;
+  f.x = parent.x + (Math.random()-.5)*40;
+  f.y = parent.y + (Math.random()-.5)*40;
+  f.angle = parent.angle;
+  f.parentUid = parent.uid;
+  f.isFighterUnit = true;
+  f.orderTarget = null;
+  f.moveTo = null;
+  f.vx = 0; f.vy = 0;
+  f.wasRetreating = false;
+  f.escaped = false;
+  f.gunAngles = Array(des.guns.length).fill(f.angle);
+  f.gunCds = Array(des.guns.length).fill(Math.random()*.8);
+  f.gunRecoil = Array(des.guns.length).fill(0);
+  f.hitFlash = 0; f.exploded = false; f.returning = false;
+  f.manualHold = false; f.engineDisabledT = 0;
+  f.arriving = true; f.arrivalT = 0; f.arrivalDelay = Math.random()*.15;
+  f.jumpingOut = false; f.jumpOutT = 0;
+  combat.fighters.push(f);
+  return f;
+};
+
+})();
+/* ===== KONIEC v21b-1 ===== */
 </script>
 </body>
 </html>
