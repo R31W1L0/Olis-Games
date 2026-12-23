@@ -5371,6 +5371,272 @@ window.updateCombat = function(dt){
 
 })();
 /* ===== KONIEC v21b-2f ===== */
+  /* ===== START v21b-2g ===== */
+(function v21b2gPlayerFormation() {
+
+const FORMATION_TYPES = ['wedge', 'arrow', 'column', 'line', 'diamond', 'staggered', 'spearhead', 'doubleWing', 'doubleLine', 'box'];
+
+function computeFormation(ships, formationType, dir) {
+  const n = ships.length;
+  const results = [];
+  if(n === 0) return results;
+  const SY = 1200, SX = 1200;
+  function placeRows(rows) {
+    let placed = 0;
+    for(let r = 0; r < rows.length && placed < n; r++) {
+      const inRow = Math.min(rows[r], n - placed);
+      for(let j = 0; j < inRow; j++) {
+        results.push({ x: -r * SX * dir, y: (j - (inRow-1)/2) * SY });
+        placed++;
+      }
+    }
+  }
+  switch(formationType) {
+    case 'wedge': {
+      const rows = []; let total = 0, rowSize = 1;
+      while(total < n) { const sz = Math.min(rowSize, n - total); rows.push(sz); total += sz; rowSize++; }
+      placeRows(rows); break;
+    }
+    case 'arrow': {
+      const rows = [1]; let total = 1, size = 2;
+      while(total < n) { const sz = Math.min(size, n - total); rows.push(sz); total += sz; size = Math.min(size + 1, 5); }
+      placeRows(rows); break;
+    }
+    case 'column': {
+      for(let i = 0; i < n; i++) results.push({ x: -i * SX * dir, y: 0 });
+      break;
+    }
+    case 'line': {
+      for(let i = 0; i < n; i++) results.push({ x: 0, y: (i - (n-1)/2) * SY });
+      break;
+    }
+    case 'diamond': {
+      const rows = []; let total = 0, size = 1;
+      while(total < n) { const sz = Math.min(size, n - total); rows.push(sz); total += sz; size++; if(size > 4) break; }
+      while(total < n) { const sz = Math.min(4, n - total); rows.push(sz); total += sz; }
+      placeRows(rows); break;
+    }
+    case 'staggered': {
+      for(let i = 0; i < n; i++) {
+        const row = Math.floor(i / 2), col = i % 2;
+        results.push({ x: -row * SX * dir, y: (col === 0 ? -SY*0.4 : SY*0.4) });
+      }
+      break;
+    }
+    case 'spearhead': {
+      const rows = [1]; let total = 1, size = 2;
+      while(total < n) { const sz = Math.min(size, n - total); rows.push(sz); total += sz; size = Math.min(size + 1, 4); }
+      placeRows(rows); break;
+    }
+    case 'doubleWing': {
+      const rows = [1]; let total = 1;
+      while(total < n) { const sz = Math.min(2, n - total); rows.push(sz); total += sz; }
+      placeRows(rows); break;
+    }
+    case 'doubleLine': {
+      const half = Math.ceil(n / 2);
+      for(let i = 0; i < n; i++) {
+        const row = i < half ? 0 : 1, idx = i < half ? i : i - half, inRow = row === 0 ? half : n - half;
+        results.push({ x: -row * SX * dir, y: (idx - (inRow-1)/2) * SY });
+      }
+      break;
+    }
+    case 'box': {
+      results.push({ x: 0, y: 0 });
+      const perim = n - 1; if(perim === 0) break;
+      const perSide = Math.max(1, Math.ceil(perim / 4));
+      const halfW = 2800, halfH = 2800;
+      let i = 1;
+      for(let side = 0; side < 4 && i < n; side++) {
+        for(let j = 0; j < perSide && i < n; j++) {
+          const t = (perSide > 1) ? (j / (perSide-1) * 2 - 1) : 0;
+          let px, py;
+          if(side === 0) { px = halfW * dir; py = t * halfH; }
+          else if(side === 1) { px = -halfW * dir; py = t * halfH; }
+          else if(side === 2) { px = t * halfW * dir; py = halfH; }
+          else { px = t * halfW * dir; py = -halfH; }
+          results.push({ x: px, y: py }); i++;
+        }
+      }
+      break;
+    }
+    default: {
+      for(let i = 0; i < n; i++) results.push({ x: 0, y: (i - (n-1)/2) * SY });
+    }
+  }
+  return results;
+}
+
+function shipFormationRank(s) {
+  const ty = SHIP_TYPES[s.type]; if(!ty) return 1;
+  if(ty.isBase) return 3;
+  if(ty.isFighter || ty.isBomber) return 0;
+  if(ty.clsKey === 'corvette' || ty.clsKey === 'frigate') return 1;
+  return 2;
+}
+
+window.startCombat = function(fleetIds, enemyTypes, planet, fromIntel, baseId) {
+  const fleets = state.fleets.filter(f => fleetIds.includes(f.id) && f.ships.length);
+  if(!fleets.length) { showToast('Brak floty do walki!'); return; }
+  const mapIdx = planet ? (planet.id % COMBAT_MAPS.length) : (baseId != null ? ((baseId+2) % COMBAT_MAPS.length) : Math.floor(Math.random()*COMBAT_MAPS.length));
+  const map = COMBAT_MAPS[mapIdx];
+  const obstacles = [];
+  map.planets.forEach(p => obstacles.push({ x:p.x, y:p.y, r:p.r, type:'planet' }));
+  map.asteroids.forEach(a => obstacles.push({ x:a.x, y:a.y, r:a.r, type:'asteroid', verts:a.verts, rot:a.rot, spin:a.spin }));
+
+  // === PLAYER FORMATION FROM fx/fy ===
+  const player = [];
+
+  // 1. Zbierz statki gracza + fx/fy bounds
+  const playerShips = [];
+  let minFx = Infinity, maxFx = -Infinity, minFy = Infinity, maxFy = -Infinity;
+  let validCount = 0;
+  fleets.forEach(f => f.ships.forEach(s => {
+    playerShips.push({ s, fleetId: f.id });
+    if(SHIP_TYPES[s.type]) {
+      minFx = Math.min(minFx, s.fx || 0);
+      maxFx = Math.max(maxFx, s.fx || 0);
+      minFy = Math.min(minFy, s.fy || 0);
+      maxFy = Math.max(maxFy, s.fy || 0);
+      validCount++;
+    }
+  }));
+  if(validCount === 0) { minFx = maxFx = minFy = maxFy = 0; }
+
+  const formWidth = maxFx - minFx;
+  const formHeight = maxFy - minFy;
+  const formSpread = Math.hypot(formWidth, formHeight);
+  const playerCenterFx = (minFx + maxFx) / 2;
+  const playerCenterFy = (minFy + maxFy) / 2;
+
+  // 2. Fallback gdy fx/fy wszystkie 0 (stare sejwy) — użyj wedge
+  const useFallback = formSpread < 100;
+  let fallbackPositionsMap = null;
+  if(useFallback) {
+    const sorted = playerShips.slice().sort((a, b) => shipFormationRank(b.s) - shipFormationRank(a.s));
+    const positions = computeFormation(sorted.map(p => ({ type: p.s.type })), 'wedge', 1);
+    fallbackPositionsMap = {};
+    sorted.forEach((po, i) => { fallbackPositionsMap[po.s.uid] = positions[i] || { x: 0, y: 0 }; });
+  }
+
+  // 3. Skalowanie jeśli formacja za duża (fit w strefie gracza)
+  const maxFormW = COMBAT_HALF_X - 2500;
+  const maxFormH = COMBAT_HALF_Y - 2500;
+  let formScale = 1;
+  if(formWidth > maxFormW && formWidth > 0) formScale = Math.min(formScale, maxFormW / formWidth);
+  if(formHeight > maxFormH && formHeight > 0) formScale = Math.min(formScale, maxFormH / formHeight);
+
+  // 4. Anchor przy lewej ścianie
+  const playerAnchorX = -COMBAT_HALF_X + 3000; // -7000 (żeby formacja szeroka mieściła się)
+  const playerAnchorY = 0;
+
+  // 5. Umieść statki
+  playerShips.forEach(ps => {
+    const s = ps.s;
+    const ty = SHIP_TYPES[s.type]; if(!ty) return;
+    const des = ty.design || getDesign(ty);
+    let px, py;
+    if(useFallback && fallbackPositionsMap) {
+      const off = fallbackPositionsMap[s.uid] || { x: 0, y: 0 };
+      px = clamp(playerAnchorX + off.x, -COMBAT_HALF_X + 400, COMBAT_HALF_X - 400);
+      py = clamp(playerAnchorY + off.y, -COMBAT_HALF_Y + 400, COMBAT_HALF_Y - 400);
+    } else {
+      const relX = ((s.fx || 0) - playerCenterFx) * formScale;
+      const relY = ((s.fy || 0) - playerCenterFy) * formScale;
+      px = clamp(playerAnchorX + relX, -COMBAT_HALF_X + 400, COMBAT_HALF_X - 400);
+      py = clamp(playerAnchorY + relY, -COMBAT_HALF_Y + 400, COMBAT_HALF_Y - 400);
+    }
+    player.push({
+      uid:s.uid, type:s.type, name:s.name, hp:s.hp, maxHp:s.maxHp,
+      shield:s.shield, maxShield:s.maxShield,
+      x:px, y:py, angle:0, vx:0, vy:0, wasRetreating:false,
+      gunAngles:Array(des.guns.length).fill(0),
+      gunCds:Array(des.guns.length).fill(Math.random()*0.8),
+      gunRecoil:Array(des.guns.length).fill(0),
+      cooldown:Math.random()*0.5,
+      hangarFighters:s.hangarFighters||0, hangarBombers:s.hangarBombers||0,
+      side:'player', fleetId:ps.fleetId,
+      orderTarget:null, moveTo:null, captured:!!s.captured,
+      escaped:false, hitFlash:0, exploded:false,
+      arriving:true, arrivalT:0, arrivalDelay:Math.random()*0.35,
+      jumpingOut:false, jumpOutT:0, manualHold:false,
+      returning:false, engineDisabledT:0
+    });
+  });
+
+  // === ENEMY FORMATION (same as v21b-2e) ===
+  const enemy = [];
+  const defenseType = planet ? 'planet' : (baseId != null ? 'base' : 'deep');
+  const formationType = FORMATION_TYPES[Math.floor(Math.random() * FORMATION_TYPES.length)];
+
+  const enemyShips = enemyTypes.map((tyId, i) => ({ tyId, i }));
+  const enemyOrder = enemyShips.slice().sort((a, b) => {
+    const ta = SHIP_TYPES[a.tyId], tb = SHIP_TYPES[b.tyId];
+    const ra = ta ? (ta.isBase ? 3 : (ta.isFighter||ta.isBomber ? 0 : (ta.clsKey==='corvette'||ta.clsKey==='frigate' ? 1 : 2))) : 1;
+    const rb = tb ? (tb.isBase ? 3 : (tb.isFighter||tb.isBomber ? 0 : (tb.clsKey==='corvette'||tb.clsKey==='frigate' ? 1 : 2))) : 1;
+    return rb - ra;
+  });
+  const enemyFormation = computeFormation(enemyOrder.map(e => ({ type: e.tyId })), formationType, -1);
+
+  let enemyMaxOffX = 0;
+  for(const off of enemyFormation) if(off.x > enemyMaxOffX) enemyMaxOffX = off.x;
+  const enemyAnchorX = Math.max(4000, 8000 - enemyMaxOffX);
+  const enemyAnchorY = 0;
+
+  enemyOrder.forEach((eo, i) => {
+    const tyId = eo.tyId;
+    const ty = SHIP_TYPES[tyId]; if(!ty) return;
+    const s = makeShip(tyId); if(!s) return;
+    const des = ty.design || getDesign(ty);
+    s.side = 'enemy';
+    const off = enemyFormation[i] || { x: 0, y: 0 };
+    s.x = clamp(enemyAnchorX + off.x, -COMBAT_HALF_X + 400, COMBAT_HALF_X - 400);
+    s.y = clamp(enemyAnchorY + off.y, -COMBAT_HALF_Y + 400, COMBAT_HALF_Y - 400);
+    s.angle = Math.PI;
+    s.gunAngles = Array(des.guns.length).fill(Math.PI);
+    s.gunCds = Array(des.guns.length).fill(Math.random()*0.8);
+    s.gunRecoil = Array(des.guns.length).fill(0);
+    s.orderTarget = null; s.moveTo = null;
+    s.hitFlash = 0; s.exploded = false;
+    if(ty.carrier){ s.hangarFighters = 8; s.hangarBombers = 4; }
+    s.engineDisabledT = 0; s.manualHold = false; s.returning = false;
+    let role = 'guard';
+    if(ty.isFighter || ty.isBomber) role = 'intercept';
+    else if(!ty.isBase){
+      if(defenseType === 'planet' || defenseType === 'base'){
+        if(eo.i % 3 === 0 && ((ty.cls||'').indexOf('Korweta')>=0 || (ty.cls||'').indexOf('Fregata')>=0)) role = 'charge';
+        else if(eo.i % 7 === 3) role = 'flank';
+      } else {
+        if(eo.i % 2 === 0) role = 'charge';
+        else if(eo.i % 5 === 0) role = 'flank';
+      }
+    }
+    s.role = role; s.anchorX = s.x; s.anchorY = s.y; s.flankSide = (eo.i % 2 === 0 ? 1 : -1);
+    enemy.push(s);
+  });
+
+  combat = { fleetIds:fleets.map(f=>f.id), planet, fromIntel:!!fromIntel, baseId:baseId||null, map, obstacles,
+    player, enemy, fighters:[], projectiles:[], particles:[], floaters:[],
+    focus:null, selected:null, offered:false, declined:false, paused:false,
+    enemyFlee:null, retreatOrder:null,
+    initialEnemyHp: Math.max(1, enemy.reduce((a,s)=>a+s.hp+(s.shield||0),0)),
+    t:0, carrierTimer:6, orders:{ moving:false, holdFire:false }, camMode:0,
+    cam:{ x:-3000, y:0, z:0.12 }, formationType };
+
+  enemy.forEach(e => {
+    const ty = SHIP_TYPES[e.type];
+    if(ty.carrier){ for(let k = 0; k < 4; k++) spawnUnit(e, k%2?EN_B:EN_F, 'enemy'); }
+  });
+
+  view = 'combat'; closeAllPanels();
+  document.getElementById('combatHud').style.display = 'flex';
+  document.getElementById('bottombar').style.display = 'none';
+  updateCombatHudState();
+  showToast('Walka! ' + map.name);
+};
+
+})();
+/* ===== KONIEC v21b-2g ===== */
 </script>
 </body>
 </html>
