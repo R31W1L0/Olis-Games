@@ -6356,6 +6356,337 @@ window.drawCombat = function(t){
 
 })();
 /* ===== KONIEC v21b-2h ===== */
+  /* ===== START v21b-3a ===== */
+(function v21b3aBomberGroups(){
+
+// === 1) Bomber cost: 250 credits/ship (1000/group of 4) ===
+for(const id in SHIP_TYPES){
+  const t = SHIP_TYPES[id];
+  if(t && t.isBomber && !t.unique && !t.isBase){
+    t.costC = 250;
+    t.costM = 55;
+    t.costCr = 3;
+  }
+}
+
+// === 2) buildShip — bomber = group of 4 fleet ships ===
+const _origBuildShip = buildShip;
+window.buildShip = function(id){
+  const t = SHIP_TYPES[id];
+  if(t && t.isBomber && !t.unique && !t.isBase){
+    const p = selectedPlanet || galaxy[0];
+    const ov = getOv(p);
+    const bld = getBuildings(ov);
+    const req = shipReq(t);
+    if(req > bld.shipyard){ showToast('Wymaga stoczni poziom ' + req); return; }
+    const fleet = getActiveFleet();
+    if(!fleet){ showToast('Brak aktywnej floty!'); return; }
+    const groupCost = { c: t.costC * 4, m: t.costM * 4, cr: (t.costCr || 0) * 4 };
+    if(state.credits < groupCost.c || state.materials < groupCost.m || state.crew < groupCost.cr){
+      showToast('Za mało zasobów na grupę 4!'); return;
+    }
+    state.credits -= groupCost.c;
+    state.materials -= groupCost.m;
+    state.crew -= groupCost.cr;
+    const groupId = 'grp' + shipUid;
+    let baseFx = 0;
+    for(const sh of fleet.ships){
+      if((sh.fx || 0) > baseFx) baseFx = sh.fx || 0;
+    }
+    baseFx += 350;
+    const offsets = [{x:-80,y:-80},{x:80,y:-80},{x:-80,y:80},{x:80,y:80}];
+    for(let i = 0; i < 4; i++){
+      const ns = makeShip(id);
+      ns.groupId = groupId;
+      ns.fx = baseFx + offsets[i].x;
+      ns.fy = offsets[i].y;
+      fleet.ships.push(ns);
+    }
+    showToast('Dodano grupę 4× ' + t.name + ' do ' + fleet.name);
+    updateTopbar(true);
+    saveGame();
+    if(document.getElementById('planetPanel').style.display === 'flex') openPlanetPanel();
+    return;
+  }
+  return _origBuildShip.call(this, id);
+};
+
+// === 3) pickCombatTarget — bomber: corvette+ only, group centroid ===
+const _origPick = pickCombatTarget;
+window.pickCombatTarget = function(s, enemies, c){
+  const ty = SHIP_TYPES[s.type];
+  if(ty && ty.isBomber){
+    if(s.groupId && c && c.player){
+      const groupMembers = c.player.filter(p => p.groupId === s.groupId && p.hp > 0 && !p.arriving);
+      if(groupMembers.length > 0){
+        const cx = groupMembers.reduce((a, m) => a + m.x, 0) / groupMembers.length;
+        const cy = groupMembers.reduce((a, m) => a + m.y, 0) / groupMembers.length;
+        let best = null, bd = Infinity;
+        for(const e of enemies){
+          const et = SHIP_TYPES[e.type];
+          if(!et || et.isFighter || et.isBomber) continue;
+          const d = Math.hypot(e.x - cx, e.y - cy);
+          if(d < bd){ bd = d; best = e; }
+        }
+        return best;
+      }
+    }
+    const valid = enemies.filter(e => {
+      const et = SHIP_TYPES[e.type];
+      if(!et) return false;
+      if(et.isFighter || et.isBomber) return false;
+      return true;
+    });
+    if(!valid.length) return null;
+    let b = null, bd = Infinity;
+    for(const e of valid){
+      const d = Math.hypot(e.x - s.x, e.y - s.y);
+      if(d < bd){ bd = d; b = e; }
+    }
+    return b;
+  }
+  return _origPick.call(this, s, enemies, c);
+};
+
+// === 4) startCombat — propagate groupId to combat player ships ===
+const _origStartCombat = startCombat;
+window.startCombat = function(fleetIds, enemyTypes, planet, fromIntel, baseId){
+  const result = _origStartCombat.call(this, fleetIds, enemyTypes, planet, fromIntel, baseId);
+  if(combat){
+    for(const ps of combat.player){
+      if(ps.groupId) continue;
+      for(const f of state.fleets){
+        const sh = f.ships.find(s => s.uid === ps.uid);
+        if(sh && sh.groupId){
+          ps.groupId = sh.groupId;
+          break;
+        }
+      }
+    }
+  }
+  return result;
+};
+
+// === 5) handleCombatTap — propagate orderTarget/moveTo to group ===
+const _origCombatTap = handleCombatTap;
+window.handleCombatTap = function(x, y){
+  const beforeOrders = {};
+  const beforeMoveTo = {};
+  if(combat){
+    for(const s of combat.player){
+      if(s.side === 'player' && s.groupId){
+        beforeOrders[s.uid] = s.orderTarget;
+        beforeMoveTo[s.uid] = s.moveTo ? {x: s.moveTo.x, y: s.moveTo.y} : null;
+      }
+    }
+  }
+  _origCombatTap.call(this, x, y);
+  if(!combat) return;
+  for(const s of combat.player){
+    if(s.side !== 'player' || !s.groupId) continue;
+    const otChanged = beforeOrders[s.uid] !== s.orderTarget;
+    const mtChanged = (beforeMoveTo[s.uid] === null) !== (s.moveTo === null) ||
+      (beforeMoveTo[s.uid] && s.moveTo && (beforeMoveTo[s.uid].x !== s.moveTo.x || beforeMoveTo[s.uid].y !== s.moveTo.y));
+    if((otChanged && s.orderTarget) || (mtChanged && s.moveTo)){
+      for(const other of combat.player){
+        if(other.groupId === s.groupId && other !== s && other.side === 'player'){
+          if(otChanged) other.orderTarget = s.orderTarget;
+          if(mtChanged) other.moveTo = s.moveTo ? {x: s.moveTo.x, y: s.moveTo.y} : null;
+          other.manualHold = s.manualHold;
+        }
+      }
+    }
+  }
+};
+
+// === 6) saveGame — add groupId ===
+window.saveGame = function(){
+  if(!state || combat) return;
+  try{
+    const slim = {
+      credits: state.credits, materials: state.materials, crew: state.crew,
+      time: state.time, nextFleetId: state.nextFleetId, activeFleetId: state.activeFleetId,
+      overrides: state.overrides, kills: state.kills, captured: state.captured,
+      basesSeen: state.basesSeen || {}, basesDestroyed: state.basesDestroyed || {},
+      seed: galaxySeed, intel: Array.isArray(state.intel) ? state.intel : [], intelUid, intelTimer,
+      fleets: state.fleets.map(f => ({
+        id: f.id, name: f.name, posPlanet: f.posPlanet, sel: !!f.sel,
+        ships: f.ships.map(s => ({
+          uid: s.uid, type: s.type, name: s.name, hp: s.hp, maxHp: s.maxHp,
+          shield: s.shield, maxShield: s.maxShield,
+          fx: s.fx || 0, fy: s.fy || 0,
+          hangarFighters: s.hangarFighters || 0, hangarBombers: s.hangarBombers || 0,
+          captured: !!s.captured, repairing: !!s.repairing,
+          repairLeft: s.repairLeft || 0, repairTotal: s.repairTotal || 0,
+          groupId: s.groupId || null
+        }))
+      }))
+    };
+    localStorage.setItem(SAVE_KEY, JSON.stringify(slim));
+  } catch(e){}
+};
+
+// === 7) loadGame — restore groupId ===
+const _origLoad = loadGame;
+window.loadGame = function(){
+  const result = _origLoad.call(this);
+  if(result && state){
+    try{
+      const raw = localStorage.getItem(SAVE_KEY);
+      if(raw){
+        const s = JSON.parse(raw);
+        if(s.fleets){
+          for(const sf of s.fleets){
+            const myFleet = state.fleets.find(f => f.id === sf.id);
+            if(!myFleet || !sf.ships) continue;
+            for(const ss of sf.ships){
+              if(ss.groupId){
+                const myShip = myFleet.ships.find(sh => sh.uid === ss.uid);
+                if(myShip) myShip.groupId = ss.groupId;
+              }
+            }
+          }
+        }
+      }
+    } catch(e){}
+  }
+  return result;
+};
+
+// === 8) openFleetManager — aggregate groups ===
+window.openFleetManager = function(){
+  const f = getActiveFleet(); if(!f) return;
+  let flHtml = '';
+  state.fleets.forEach(fl => {
+    flHtml += `<div class="row" style="padding:5px"><button class="btn ${fl.id===state.activeFleetId?'primary':''}" style="padding:5px 8px;font-size:11px" onclick="switchFleet(${fl.id})">${fl.name} (${fl.ships.length})</button><button class="btn ${fl.sel?'success':''}" style="padding:5px 8px;font-size:11px" onclick="toggleFleetSel(${fl.id})">${fl.sel?'☑ do wysłania':'☐ wybór'}</button></div>`;
+  });
+  const groups = {};
+  for(const sh of f.ships){
+    const key = sh.groupId || ('solo_' + sh.uid);
+    if(!groups[key]) groups[key] = [];
+    groups[key].push(sh);
+  }
+  let shipHtml = '';
+  for(const key in groups){
+    const members = groups[key];
+    if(members.length > 1){
+      const leader = members[0];
+      const t = SHIP_TYPES[leader.type];
+      const totalHp = Math.ceil(members.reduce((a, m) => a + m.hp, 0));
+      const totalMaxHp = members.reduce((a, m) => a + m.maxHp, 0);
+      shipHtml += `<div class="shopitem"><div><b>${t.name} ×${members.length}</b><div class="small">${t.cls} • HP ${totalHp}/${totalMaxHp} • grupa</div></div><button class="btn" onclick="openBomberGroupPanel('${key}')">Info</button></div>`;
+    } else {
+      const sh = members[0];
+      const t = SHIP_TYPES[sh.type];
+      shipHtml += `<div class="shopitem"><div><b>${sh.name}${sh.repairing?' 🔧':''}</b><div class="small">${t.cls} • HP ${Math.ceil(sh.hp)}/${sh.maxHp}${t.hangar?` • ✈️${sh.hangarFighters||0}/${t.hangar}`:''}${sh.repairing?' • w naprawie':''}</div></div><button class="btn" onclick="transferShipPrompt(${sh.uid})">Przenieś</button></div>`;
+    }
+  }
+  openPanel('fleetPanel', `<div class="title">🚀 ${f.name} — Zarządzanie <button class="btn" style="padding:4px 8px;font-size:11px" onclick="closeAllPanels()">✕</button></div><div class="small">Zaznacz kilka flot (☑), aby wysłać je razem. Flota ze statkiem w naprawie nie może wylecieć.</div>${flHtml}<div class="grid2"><button class="btn success" onclick="createNewFleet()">➕ Nowa flota</button><button class="btn danger" onclick="splitFleet()">✂️ Podziel / przenieś</button></div><button class="btn" onclick="resetGame()">🔄 Nowa gra (reset zapisu)</button><div class="title" style="font-size:12px">Statki we flocie (${f.ships.length})</div><div style="display:flex;flex-direction:column;gap:5px;max-height:28vh;overflow-y:auto">${shipHtml}</div>`);
+};
+
+// === 9) openFleetShipInfo — group panel for bombers ===
+const _origShipInfo = openFleetShipInfo;
+window.openFleetShipInfo = function(sh){
+  if(sh && sh.groupId){
+    return openBomberGroupPanel(sh.groupId);
+  }
+  return _origShipInfo.call(this, sh);
+};
+
+// === 10) openBomberGroupPanel — new ===
+window.openBomberGroupPanel = function(groupId){
+  const f = getActiveFleet();
+  if(!f) return;
+  const members = f.ships.filter(s => s.groupId === groupId);
+  if(!members.length) return;
+  const t = SHIP_TYPES[members[0].type];
+  const totalHp = Math.ceil(members.reduce((a, m) => a + m.hp, 0));
+  const totalMaxHp = members.reduce((a, m) => a + m.maxHp, 0);
+  const totalShield = Math.ceil(members.reduce((a, m) => a + (m.shield || 0), 0));
+  const totalMaxShield = members.reduce((a, m) => a + (m.maxShield || 0), 0);
+  let membersHtml = '';
+  for(const m of members){
+    membersHtml += `<div class="row" style="padding:5px"><span>${m.name}</span><b>HP ${Math.ceil(m.hp)}/${m.maxHp}</b></div>`;
+  }
+  const atPlayer = f && isPlayerPlanet(f.posPlanet);
+  const damagedCount = members.filter(m => m.hp < m.maxHp && !m.repairing).length;
+  let repairHtml = '';
+  if(damagedCount > 0 && atPlayer){
+    repairHtml = `<button class="btn success" onclick="repairBomberGroup('${groupId}')">🔧 Napraw całą grupę (${damagedCount})</button>`;
+  } else if(damagedCount > 0){
+    repairHtml = `<div class="small">Naprawa możliwa tylko na własnej planecie.</div>`;
+  }
+  openPanel('fleetPanel', `
+    <div class="title">💣 ${t.name} ×${members.length} <button class="btn" style="padding:4px 8px;font-size:11px" onclick="closeAllPanels()">✕</button></div>
+    <div class="small">${t.cls} • grupa 4</div>
+    <div class="row"><span>Łączne HP</span><b>${totalHp} / ${totalMaxHp}</b></div>
+    <div class="row"><span>Łączna tarcza</span><b>${totalShield} / ${totalMaxShield}</b></div>
+    ${membersHtml}
+    ${repairHtml}
+    <div class="small">Cała grupa leci razem — przeciągnij jednego bombowca żeby przesunąć całą czwórkę. W walce bombowce atakują tylko korwety i większe.</div>
+    <div class="grid2"><button class="btn primary" onclick="openFleetManager()">🚀 Zarządzaj flotami</button><button class="btn" onclick="closeAllPanels()">Zamknij</button></div>
+  `);
+};
+
+// === 11) repairBomberGroup — new ===
+window.repairBomberGroup = function(groupId){
+  const f = getActiveFleet();
+  if(!f) return;
+  if(!isPlayerPlanet(f.posPlanet)){ showToast('Naprawa tylko na własnej planecie'); return; }
+  const members = f.ships.filter(s => s.groupId === groupId);
+  let totalC = 0, totalM = 0;
+  for(const m of members){
+    if(m.hp >= m.maxHp || m.repairing) continue;
+    const rc = repairCost(m);
+    totalC += rc.c;
+    totalM += rc.m;
+  }
+  if(totalC === 0){ showToast('Wszystko sprawne'); return; }
+  if(state.credits < totalC || state.materials < totalM){ showToast('Za mało zasobów'); return; }
+  state.credits -= totalC;
+  state.materials -= totalM;
+  let repaired = 0;
+  for(const m of members){
+    if(m.hp >= m.maxHp || m.repairing) continue;
+    const rc = repairCost(m);
+    m.repairing = true;
+    m.repairTotal = rc.t;
+    m.repairLeft = rc.t;
+    repaired++;
+  }
+  updateTopbar(true);
+  saveGame();
+  openBomberGroupPanel(groupId);
+  showToast('Naprawa rozpoczęta (' + repaired + ' bombowców)');
+};
+
+// === 12) Group drag sync (RAF) ===
+function syncBomberGroupDrag(){
+  if(drag && drag.mode === 'ship' && drag.moved && drag.ship && drag.ship.groupId){
+    if(!drag._groupCache){
+      drag._groupCache = [];
+      const f = getActiveFleet();
+      if(f){
+        for(const gs of f.ships){
+          if(gs.groupId === drag.ship.groupId && gs !== drag.ship){
+            drag._groupCache.push({ ship: gs, fx: gs.fx || 0, fy: gs.fy || 0 });
+          }
+        }
+      }
+    }
+    const deltaX = (drag.ship.fx || 0) - (drag.startFx || 0);
+    const deltaY = (drag.ship.fy || 0) - (drag.startFy || 0);
+    for(const item of drag._groupCache){
+      item.ship.fx = item.fx + deltaX;
+      item.ship.fy = item.fy + deltaY;
+    }
+  }
+  requestAnimationFrame(syncBomberGroupDrag);
+}
+requestAnimationFrame(syncBomberGroupDrag);
+
+})();
+/* ===== KONIEC v21b-3a ===== */
 </script>
 </body>
 </html>
