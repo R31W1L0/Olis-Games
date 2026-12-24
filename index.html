@@ -8640,6 +8640,153 @@ window.drawCombat = function(t){
 
 })();
 /* ===== KONIEC v21b-3b2 ===== */
+  /* ===== START v21b-3b3 ===== */
+(function v21b3b3GroupIdFix(){
+
+function restoreGroupIds(){
+  if(!state || !state.fleets) return;
+  if(state._groupIdRestored) return;
+  state._groupIdRestored = true;
+
+  let restoredFromSave = 0;
+  try{
+    const raw = localStorage.getItem(SAVE_KEY);
+    if(raw){
+      const s = JSON.parse(raw);
+      if(s.fleets){
+        for(const sf of s.fleets){
+          const myFleet = state.fleets.find(f => f.id === sf.id);
+          if(!myFleet || !sf.ships) continue;
+          for(const ss of sf.ships){
+            if(ss.groupId){
+              const myShip = myFleet.ships.find(sh => sh.uid === ss.uid);
+              if(myShip && !myShip.groupId){
+                myShip.groupId = ss.groupId;
+                restoredFromSave++;
+              }
+            }
+          }
+        }
+      }
+    }
+  } catch(e){ console.warn('[v21b-3b3] restore from save failed:', e); }
+
+  let regrouped = 0;
+  for(const f of state.fleets){
+    const ungroupedBombers = f.ships.filter(s => {
+      const ty = SHIP_TYPES[s.type];
+      return ty && ty.isBomber && !s.groupId;
+    });
+    if(!ungroupedBombers.length) continue;
+    const types = [...new Set(ungroupedBombers.map(s => s.type))];
+    for(const typeId of types){
+      const ofType = ungroupedBombers.filter(s => s.type === typeId);
+      ofType.sort((a,b) => a.uid - b.uid);
+      for(let i = 0; i < ofType.length; i += 4){
+        const group = ofType.slice(i, i + 4);
+        if(group.length >= 1){
+          const newGroupId = 'grp_auto_' + group[0].uid;
+          for(const s of group){
+            s.groupId = newGroupId;
+            regrouped++;
+          }
+        }
+      }
+    }
+  }
+
+  if(restoredFromSave > 0 || regrouped > 0){
+    console.log('[v21b-3b3] groupId restored:', restoredFromSave, 'regrouped:', regrouped);
+    saveGame();
+    if(view === 'fleet'){
+      if(typeof openFleetManager === 'function' && document.getElementById('fleetPanel').style.display === 'flex'){
+        openFleetManager();
+      }
+    }
+  }
+}
+
+if(state) restoreGroupIds();
+setTimeout(restoreGroupIds, 0);
+setTimeout(restoreGroupIds, 200);
+setTimeout(restoreGroupIds, 1000);
+
+// === Manual regroup button ===
+window.regroupBombersManually = function(){
+  if(!state) return;
+  let regrouped = 0;
+  let existingGroups = 0;
+  for(const f of state.fleets){
+    const ungroupedBombers = f.ships.filter(s => {
+      const ty = SHIP_TYPES[s.type];
+      return ty && ty.isBomber && !s.groupId;
+    });
+    const types = [...new Set(ungroupedBombers.map(s => s.type))];
+    for(const typeId of types){
+      const ofType = ungroupedBombers.filter(s => s.type === typeId);
+      ofType.sort((a,b) => a.uid - b.uid);
+      for(let i = 0; i < ofType.length; i += 4){
+        const group = ofType.slice(i, i + 4);
+        if(group.length >= 1){
+          const newGroupId = 'grp_manual_' + group[0].uid;
+          for(const s of group){
+            s.groupId = newGroupId;
+            regrouped++;
+          }
+          existingGroups++;
+        }
+      }
+    }
+  }
+  if(regrouped > 0){
+    saveGame();
+    showToast('Przegrupowano ' + regrouped + ' bombowców (' + existingGroups + ' grup)');
+    openFleetManager();
+  } else {
+    showToast('Wszystkie bombowce są już w grupach');
+  }
+};
+
+// === Add button to fleet manager ===
+const _origOFM = openFleetManager;
+window.openFleetManager = function(){
+  _origOFM.call(this);
+  const panel = document.getElementById('fleetPanel');
+  if(panel){
+    const content = panel.querySelector('.grid2');
+    if(content && !panel.querySelector('#btnRegroupBombers')){
+      const regroupBtn = document.createElement('button');
+      regroupBtn.id = 'btnRegroupBombers';
+      regroupBtn.className = 'btn';
+      regroupBtn.style.gridColumn = 'span 2';
+      regroupBtn.textContent = '💣 Przegrupuj bombowce (auto)';
+      regroupBtn.onclick = regroupBombersManually;
+      content.parentNode.insertBefore(regroupBtn, content.nextSibling);
+    }
+  }
+};
+
+// === Diagnostic helper ===
+window.checkBomberGroups = function(){
+  if(!state) return 'no state';
+  let ungrouped = 0, grouped = 0, total = 0;
+  const details = [];
+  for(const f of state.fleets){
+    const bombers = f.ships.filter(s => SHIP_TYPES[s.type]?.isBomber);
+    const groupIds = new Set();
+    let fUngrouped = 0, fGrouped = 0;
+    for(const b of bombers){
+      total++;
+      if(b.groupId){ grouped++; fGrouped++; groupIds.add(b.groupId); }
+      else { ungrouped++; fUngrouped++; }
+    }
+    if(bombers.length) details.push(f.name + ': ' + fGrouped + ' grouped (' + groupIds.size + ' grp), ' + fUngrouped + ' ungrouped');
+  }
+  return 'Total bombers: ' + total + ', grouped: ' + grouped + ', ungrouped: ' + ungrouped + '\n' + details.join('\n');
+};
+
+})();
+/* ===== KONIEC v21b-3b3 ===== */
 </script>
 </body>
 </html>
