@@ -10254,6 +10254,397 @@ window.drawCombat = function(t){
 
 })();
 /* ===== KONIEC v21b-4b ===== */
+  /* ===== START v21b-4c ===== */
+(function v21b4cShipFlickerFix(){
+
+const MIN_SHIP_PX = 4;
+const SMALL_SHIP_THRESHOLD = 8;
+
+// FPS counter - move below topbar
+const fpsEl0 = document.getElementById('fpsCounter');
+if(fpsEl0){
+  fpsEl0.style.top = '50px';
+  fpsEl0.style.left = '8px';
+  fpsEl0.style.right = 'auto';
+}
+
+// Add shipDots debug flag
+if(window.DEBUG_FLAGS){
+  window.DEBUG_FLAGS.shipDots = false;
+}
+function addShipDotsCheckbox(panel){
+  if(!panel || panel.querySelector('[data-flag="shipDots"]')) return;
+  const label = document.createElement('label');
+  label.style.cssText = 'display:flex;align-items:center;gap:4px;cursor:pointer;user-select:none;color:#f59e0b';
+  const cb = document.createElement('input');
+  cb.type = 'checkbox';
+  cb.checked = false;
+  cb.dataset.flag = 'shipDots';
+  cb.onchange = () => { window.DEBUG_FLAGS.shipDots = cb.checked; };
+  label.appendChild(cb);
+  label.appendChild(document.createTextNode('shipDots (test)'));
+  panel.appendChild(label);
+}
+// Poll for panel existence
+let _pollCount = 0;
+const _pollInterval = setInterval(() => {
+  _pollCount++;
+  const panel = document.getElementById('debugPanel');
+  if(panel) addShipDotsCheckbox(panel);
+  if(_pollCount > 60) clearInterval(_pollInterval);
+}, 500);
+
+const MAX_FLOATERS = 60;
+const MAX_PARTICLES = 200;
+const MAX_PROJS_DRAW = 300;
+
+let _fpsFrames = 0, _fpsLast = performance.now();
+
+window.drawCombat = function(t){
+  _fpsFrames++;
+  const now = performance.now();
+  if(now - _fpsLast > 500){
+    const fps = Math.round(_fpsFrames * 1000 / (now - _fpsLast));
+    _fpsFrames = 0; _fpsLast = now;
+    const el = document.getElementById('fpsCounter');
+    if(el){
+      if(view === 'combat'){
+        el.style.display = 'block';
+        el.textContent = 'FPS: ' + fps;
+        el.style.color = fps < 30 ? '#ef4444' : fps < 50 ? '#f59e0b' : '#22c55e';
+      } else {
+        el.style.display = 'none';
+      }
+    }
+  }
+
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#03050c';
+  ctx.fillRect(0, 0, W, H);
+  if(!combat) return;
+  const c = combat;
+  const map = c.map;
+  const F = window.DEBUG_FLAGS || { stars:true, nebula:true, planets:true, asteroids:true, ships:true, particles:true, projectiles:true, floaters:true, minimap:true, text:true, shipDots:false };
+
+  // NaN cam check
+  if(isNaN(c.cam.x) || isNaN(c.cam.y) || isNaN(c.cam.z)){
+    if(!c._camNaNLogged){
+      console.warn('[v21b-4c] CAM is NaN:', c.cam);
+      c._camNaNLogged = true;
+    }
+  }
+
+  const scale = combatCS * c.cam.z;
+  const halfW = W / (2 * scale) + 500;
+  const halfH = H / (2 * scale) + 500;
+  const minX = c.cam.x - halfW, maxX = c.cam.x + halfW;
+  const minY = c.cam.y - halfH, maxY = c.cam.y + halfH;
+
+  if(F.stars){
+    ctx.globalAlpha = 0.32;
+    const starBuckets = {};
+    for(const st of starsBg){
+      const x = ((st.x + c.cam.x*0.08 + 3000) % 6000 + 6000) % 6000 / 6000 * W;
+      const y = ((st.y + c.cam.y*0.08 + 3000) % 6000 + 6000) % 6000 / 6000 * H;
+      const key = st.c + '_' + st.s;
+      if(!starBuckets[key]) starBuckets[key] = { color: st.c, size: st.s, rects: [] };
+      starBuckets[key].rects.push(x, y);
+    }
+    for(const key in starBuckets){
+      const b = starBuckets[key];
+      ctx.fillStyle = b.color;
+      ctx.beginPath();
+      for(let i = 0; i < b.rects.length; i += 2){
+        ctx.rect(b.rects[i], b.rects[i+1], b.size, b.size);
+      }
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  if(F.nebula && map && map.nebula){
+    for(const nb of map.nebula){
+      const p = combatW2S(c, nb[0], nb[1]);
+      const r = nb[2] * combatCS * c.cam.z;
+      if(p.x + r < 0 || p.x - r > W || p.y + r < 0 || p.y - r > H) continue;
+      const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, Math.max(30, r));
+      g.addColorStop(0, nb[3]); g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(30, r), 0, 6.28); ctx.fill();
+    }
+  }
+
+  if(F.planets && map && map.planets){
+    for(const pl of map.planets){
+      const p = combatW2S(c, pl.x, pl.y);
+      const r = pl.r * combatCS * c.cam.z;
+      if(p.x + r < 0 || p.x - r > W || p.y + r < 0 || p.y - r > H) continue;
+      const g = ctx.createRadialGradient(p.x - r*0.3, p.y - r*0.3, r*0.1, p.x, p.y, r);
+      g.addColorStop(0, pl.c1); g.addColorStop(1, pl.c2);
+      ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 6.28);
+      ctx.fillStyle = g; ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,.15)';
+      ctx.lineWidth = Math.max(1, r*0.02); ctx.stroke();
+      if(pl.ring){
+        ctx.strokeStyle = 'rgba(255,255,255,.25)';
+        ctx.lineWidth = Math.max(2, r*0.05);
+        ctx.beginPath(); ctx.ellipse(p.x, p.y, r*1.35, r*0.32, -0.5, 0, 6.28); ctx.stroke();
+      }
+    }
+  }
+
+  if(F.asteroids && c.obstacles){
+    for(const ob of c.obstacles){
+      if(ob.type !== 'asteroid') continue;
+      if(ob.x < minX || ob.x > maxX || ob.y < minY || ob.y > maxY) continue;
+      const p = combatW2S(c, ob.x, ob.y);
+      const r = ob.r * combatCS * c.cam.z;
+      if(p.x + r < 0 || p.x - r > W || p.y + r < 0 || p.y - r > H) continue;
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(ob.rot + (ob.spin||0)*t);
+      ctx.beginPath();
+      for(let i=0;i<ob.verts.length;i++){
+        const v = ob.verts[i];
+        const vx = v[0]*combatCS*c.cam.z, vy = v[1]*combatCS*c.cam.z;
+        i===0 ? ctx.moveTo(vx, vy) : ctx.lineTo(vx, vy);
+      }
+      ctx.closePath();
+      ctx.fillStyle = '#57534e'; ctx.fill();
+      ctx.strokeStyle = '#292524'; ctx.lineWidth = Math.max(1, r*0.05); ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // === SHIPS (FIXED) ===
+  if(F.ships){
+    const all = c.player.concat(c.enemy, c.fighters);
+    const showHp = c.cam.z >= 0.30;
+    for(const s of all){
+      if(s.hp <= 0 || s.escaped) continue;
+      if(isNaN(s.x) || isNaN(s.y) || isNaN(s.angle)){
+        if(!s._nanLogged){
+          console.warn('[v21b-4c] Ship NaN:', s.uid, s.type, s.x, s.y, s.angle);
+          s._nanLogged = true;
+        }
+        continue;
+      }
+      const pos = combatW2S(c, s.x, s.y);
+      if(pos.x < -300 || pos.x > W + 300 || pos.y < -300 || pos.y > H + 300) continue;
+      const ty = SHIP_TYPES[s.type]; if(!ty) continue;
+
+      const rawFullPx = combatShipFullPx(ty) * c.cam.z;
+      const fullPx = Math.max(MIN_SHIP_PX, rawFullPx);
+      const isSmall = rawFullPx < SMALL_SHIP_THRESHOLD;
+      const sc0 = fullPx / (ty.len || 100);
+      const drawX = isSmall ? Math.round(pos.x) : pos.x;
+      const drawY = isSmall ? Math.round(pos.y) : pos.y;
+
+      let sc = sc0, alpha = 1;
+      if(s.arriving){ const p = s.arrivalT; alpha = Math.min(1, Math.pow(p, 0.6)); sc = sc0*(0.3 + 0.7*p); }
+      else if(s.jumpingOut){ const p = s.jumpOutT; alpha = Math.max(0, 1-p); sc = sc0*(1 - 0.5*p); }
+
+      if(s.side==='player' && c.selected===s.uid && alpha>0.3){
+        ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(drawX, drawY, Math.max(22, fullPx*0.58), 0, 6.28); ctx.stroke();
+      }
+      if(s.side==='enemy' && c.focus===s.uid && alpha>0.3){
+        ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(drawX, drawY, Math.max(22, fullPx*0.58), 0, 6.28); ctx.stroke();
+      }
+      if(s.side==='player' && s.orderTarget && alpha>0.3){
+        const tg = c.enemy.find(e => e.uid === s.orderTarget && e.hp > 0 && !e.escaped) || c.fighters.find(e => e.uid === s.orderTarget && e.hp > 0);
+        if(tg){
+          const tp = combatW2S(c, tg.x, tg.y);
+          ctx.strokeStyle = 'rgba(56,189,248,.35)'; ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(drawX, drawY); ctx.lineTo(tp.x, tp.y); ctx.stroke();
+        }
+      }
+      if(s.side==='player' && s.moveTo && alpha>0.3){
+        const tp = combatW2S(c, s.moveTo.x, s.moveTo.y);
+        ctx.strokeStyle = 'rgba(56,189,248,.55)'; ctx.lineWidth = 1;
+        ctx.setLineDash([4,4]);
+        ctx.beginPath(); ctx.moveTo(drawX, drawY); ctx.lineTo(tp.x, tp.y); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.strokeStyle = '#38bdf8';
+        ctx.beginPath(); ctx.arc(tp.x, tp.y, 6, 0, 6.28); ctx.stroke();
+      }
+
+      // Body
+      if(F.shipDots && alpha > 0.3){
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = s.side === 'player' ? '#38bdf8' : '#ef4444';
+        ctx.beginPath();
+        ctx.arc(drawX, drawY, Math.max(2, fullPx * 0.4), 0, 6.28);
+        ctx.fill();
+        ctx.restore();
+      } else if(alpha > 0.01){
+        ctx.save(); ctx.globalAlpha = alpha;
+        drawShip(ctx, s, drawX, drawY, s.angle, sc, t, { showShield: true });
+        ctx.restore();
+      }
+
+      if(s.arriving && s.arrivalT>0.03 && s.arrivalT<0.85) drawJumpFlash({x:drawX,y:drawY}, fullPx, 1-s.arrivalT/0.85, s.side==='player');
+      if(s.jumpingOut && s.jumpOutT<1) drawJumpFlash({x:drawX,y:drawY}, fullPx, Math.sin(s.jumpOutT*Math.PI), s.side==='player');
+      if(s.hitFlash > 0 && alpha > 0.3){
+        ctx.save(); ctx.globalAlpha = Math.min(0.75, s.hitFlash*3.2);
+        ctx.fillStyle = '#fff';
+        ctx.beginPath(); ctx.arc(drawX, drawY, Math.max(4, fullPx*0.42), 0, 6.28); ctx.fill();
+        ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(drawX, drawY, Math.max(5, fullPx*0.5), 0, 6.28); ctx.stroke();
+        ctx.restore();
+      }
+      if(s.engineDisabledT>0 && alpha>0.3){
+        ctx.fillStyle = 'rgba(249,115,22,.5)';
+        ctx.beginPath(); ctx.arc(drawX, drawY, fullPx*0.55+Math.sin(t*12)*3, 0, 6.28); ctx.fill();
+        ctx.fillStyle = '#f97316'; ctx.font = 'bold 9px sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText('SILNIK', drawX, drawY - fullPx*0.55);
+      }
+      if(s.ionizedT && s.ionizedT > 0 && alpha > 0.3){
+        for(let k = 0; k < 3; k++){
+          const angle = Math.random()*6.28;
+          const dd = Math.random()*fullPx*0.6;
+          ctx.fillStyle = '#38bdf8';
+          ctx.beginPath();
+          ctx.arc(drawX + Math.cos(angle)*dd, drawY + Math.sin(angle)*dd, 2, 0, 6.28);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#38bdf8';
+        ctx.font = 'bold 11px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('ION ' + Math.ceil(s.ionizedT) + 's', drawX, drawY - fullPx*0.55 - 8);
+      }
+      if(showHp && (!s.arriving || s.arrivalT > 0.3) && alpha > 0.3){
+        const bw = Math.max(26, fullPx*0.62), bh = 4, barY = drawY - fullPx*0.46;
+        if(s.maxShield > 0){
+          ctx.fillStyle = '#0f172a'; ctx.fillRect(drawX-bw/2, barY-bh-3, bw, 3);
+          ctx.fillStyle = '#38bdf8'; ctx.fillRect(drawX-bw/2, barY-bh-3, bw*clamp(s.shield/s.maxShield, 0, 1), 3);
+        }
+        ctx.fillStyle = '#0f172a'; ctx.fillRect(drawX-bw/2, barY, bw, bh);
+        ctx.fillStyle = s.side === 'player' ? '#22c55e' : '#ef4444';
+        ctx.fillRect(drawX-bw/2, barY, bw*clamp(s.hp/s.maxHp, 0, 1), bh);
+      }
+    }
+  }
+
+  if(F.particles){
+    const pStart = Math.max(0, c.particles.length - MAX_PARTICLES);
+    for(let i = pStart; i < c.particles.length; i++){
+      const pt = c.particles[i];
+      if(pt.x < minX || pt.x > maxX || pt.y < minY || pt.y > maxY) continue;
+      const pos = combatW2S(c, pt.x, pt.y);
+      const rr = Math.max(1.2, (pt.size || 1) * 3 * Math.max(0.6, c.cam.z));
+      ctx.fillStyle = pt.color;
+      ctx.globalAlpha = Math.max(0, pt.life * 3);
+      ctx.fillRect(pos.x - rr, pos.y - rr, rr*2, rr*2);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // PROJECTILES - FIXED (rect, chunked)
+  if(F.projectiles){
+    const jStart = Math.max(0, c.projectiles.length - MAX_PROJS_DRAW);
+    const projByColor = {};
+    for(let i = jStart; i < c.projectiles.length; i++){
+      const p = c.projectiles[i];
+      if(p.x < minX || p.x > maxX || p.y < minY || p.y > maxY) continue;
+      if(!projByColor[p.color]) projByColor[p.color] = [];
+      projByColor[p.color].push(p);
+    }
+    // Trails
+    for(const color in projByColor){
+      const ps = projByColor[color];
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = 0.5;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      for(const p of ps){
+        const pos = combatW2S(c, p.x, p.y);
+        const tail = combatW2S(c, p.x - p.vx*0.025, p.y - p.vy*0.025);
+        ctx.moveTo(pos.x, pos.y);
+        ctx.lineTo(tail.x, tail.y);
+      }
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    // Heads - CHUNKED RECT
+    const allProjs = [];
+    for(const color in projByColor){
+      for(const p of projByColor[color]) allProjs.push(p);
+    }
+    ctx.fillStyle = '#ffffff';
+    const CHUNK = 150;
+    for(let i = 0; i < allProjs.length; i += CHUNK){
+      ctx.beginPath();
+      for(let j = i; j < Math.min(i+CHUNK, allProjs.length); j++){
+        const p = allProjs[j];
+        const pos = combatW2S(c, p.x, p.y);
+        const headR = Math.max(1.1, 1.8 * (p.size||1) * c.cam.z);
+        ctx.rect(pos.x - headR, pos.y - headR, headR*2, headR*2);
+      }
+      ctx.fill();
+    }
+  }
+
+  if(F.floaters){
+    const fStart = Math.max(0, c.floaters.length - MAX_FLOATERS);
+    for(let i = fStart; i < c.floaters.length; i++){
+      const f = c.floaters[i];
+      if(f.x < minX || f.x > maxX || f.y < minY || f.y > maxY) continue;
+      const pos = combatW2S(c, f.x, f.y);
+      const a = clamp(f.life / f.maxLife, 0, 1);
+      ctx.globalAlpha = a;
+      ctx.font = 'bold 13px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(0,0,0,.75)';
+      ctx.fillText(f.text, pos.x+1, pos.y-(1-a)*28+1);
+      ctx.fillStyle = f.color;
+      ctx.fillText(f.text, pos.x, pos.y-(1-a)*28);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  if(F.minimap){
+    const mw = Math.min(170, W*0.44), mh = mw*(COMBAT_HALF_Y/COMBAT_HALF_X);
+    const mx = 10, my = H - mh - 100;
+    ctx.fillStyle = 'rgba(5,7,15,0.72)'; ctx.fillRect(mx, my, mw, mh);
+    ctx.strokeStyle = 'rgba(56,189,248,.35)'; ctx.lineWidth = 1; ctx.strokeRect(mx, my, mw, mh);
+    const toMini = (wx, wy) => ({ x: mx + (wx+COMBAT_HALF_X)/(2*COMBAT_HALF_X)*mw, y: my + (wy+COMBAT_HALF_Y)/(2*COMBAT_HALF_Y)*mh });
+    for(const s of c.player){
+      if(s.hp <= 0) continue;
+      const p = toMini(s.x, s.y);
+      ctx.fillStyle = s.arriving ? 'rgba(56,189,248,.4)' : '#22d3ee';
+      ctx.beginPath(); ctx.arc(p.x, p.y, s.arriving ? 1.5 : 2.5, 0, 6.28); ctx.fill();
+    }
+    for(const s of c.enemy){
+      if(s.hp <= 0 || s.escaped) continue;
+      const p = toMini(s.x, s.y);
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath(); ctx.arc(p.x, p.y, 2.5, 0, 6.28); ctx.fill();
+    }
+    for(const s of c.fighters){
+      if(s.hp <= 0) continue;
+      const p = toMini(s.x, s.y);
+      ctx.fillStyle = s.side === 'player' ? '#86efac' : '#fca5a5';
+      ctx.fillRect(p.x-1, p.y-1, 2, 2);
+    }
+    const vw = (W/(combatCS*c.cam.z))/(2*COMBAT_HALF_X)*mw;
+    const vh = (H/(combatCS*c.cam.z))/(2*COMBAT_HALF_Y)*mh;
+    const cc = toMini(c.cam.x, c.cam.y);
+    ctx.strokeStyle = 'rgba(254,240,138,.8)'; ctx.lineWidth = 1.2;
+    ctx.strokeRect(cc.x - vw/2, cc.y - vh/2, vw, vh);
+  }
+
+  if(F.text){
+    ctx.fillStyle = '#e2e8f0'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'center';
+    const pA = c.player.filter(s => s.hp > 0).length;
+    const eA = c.enemy.filter(s => s.hp > 0 && !s.escaped).length;
+    ctx.fillText((c.map ? c.map.name : 'Walka') + ' — Twoje: ' + pA + ' vs Wróg: ' + eA, W/2, 82);
+    ctx.fillStyle = '#94a3b8'; ctx.font = '11px sans-serif';
+    ctx.fillText('Przeciągnij: pan • Pinch: zoom • Tap statek = wybór • Tap wróg = atak • Tap puste = ruch', W/2, 100);
+  }
+};
+
+})();
+/* ===== KONIEC v21b-4c ===== */
 </script>
 </body>
 </html>
