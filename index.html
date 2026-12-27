@@ -14224,6 +14224,181 @@ window.updateCombat = function(dt){
 
 })();
 /* ===== KONIEC v22b-1b ===== */
+  /* ===== START v22b-2 ===== */
+(function v22b2Fixes(){
+
+// === 1. placeNewShip - centroid ===
+window.placeNewShip = function(f, s){
+  let cx = 0, cy = 0, cnt = 0;
+  for(const sh of f.ships){
+    cx += sh.fx || 0;
+    cy += sh.fy || 0;
+    cnt++;
+  }
+  if(cnt === 0){
+    s.fx = 0;
+    s.fy = 0;
+    return;
+  }
+  cx /= cnt;
+  cy /= cnt;
+  const angle = Math.random() * Math.PI * 2;
+  const dist = 80 + Math.random() * 80;
+  s.fx = cx + Math.cos(angle) * dist;
+  s.fy = cy + Math.sin(angle) * dist;
+};
+
+// === 2. buildShip bomber - centroid + avoid overlap ===
+const _origBuildShip = buildShip;
+window.buildShip = function(id){
+  const t = SHIP_TYPES[id];
+  if(t && t.isBomber && !t.unique && !t.isBase){
+    const p = selectedPlanet || galaxy[0];
+    const ov = getOv(p);
+    const bld = getBuildings(ov);
+    const req = shipReq(t);
+    if(req > bld.shipyard){ showToast('Wymaga stoczni poziom ' + req); return; }
+    const fleet = getActiveFleet();
+    if(!fleet){ showToast('Brak aktywnej floty!'); return; }
+    if(state.credits < t.costC || state.materials < t.costM || state.crew < t.costCr){
+      showToast('Za mało zasobów!'); return;
+    }
+    state.credits -= t.costC;
+    state.materials -= t.costM;
+    state.crew -= t.costCr;
+    const groupId = 'grp' + shipUid;
+    let cx = 0, cy = 0, cnt = 0;
+    for(const sh of fleet.ships){
+      cx += sh.fx || 0;
+      cy += sh.fy || 0;
+      cnt++;
+    }
+    cx = cnt > 0 ? cx / cnt : 0;
+    cy = cnt > 0 ? cy / cnt : 0;
+    const MIN_DIST = 250;
+    const candidates = [
+      {x: cx, y: cy + 300},
+      {x: cx + 400, y: cy},
+      {x: cx - 400, y: cy},
+      {x: cx, y: cy - 300},
+      {x: cx + 400, y: cy + 300},
+      {x: cx - 400, y: cy + 300},
+      {x: cx + 400, y: cy - 300},
+      {x: cx - 400, y: cy - 300}
+    ];
+    let baseFx = cx, baseFy = cy + 300;
+    for(const cand of candidates){
+      let conflict = false;
+      for(const sh of fleet.ships){
+        const d = Math.hypot((sh.fx || 0) - cand.x, (sh.fy || 0) - cand.y);
+        if(d < MIN_DIST){ conflict = true; break; }
+      }
+      if(!conflict){ baseFx = cand.x; baseFy = cand.y; break; }
+    }
+    const R = 50;
+    const offsets = [
+      {x: 0, y: -R},
+      {x: R, y: 0},
+      {x: 0, y: R},
+      {x: -R, y: 0}
+    ];
+    for(let i = 0; i < 4; i++){
+      const ns = makeShip(id);
+      ns.groupId = groupId;
+      ns.fx = baseFx + offsets[i].x;
+      ns.fy = baseFy + offsets[i].y;
+      fleet.ships.push(ns);
+    }
+    showToast('Dodano grupę 4× ' + t.name + ' (' + t.costC + '💰)');
+    updateTopbar(true);
+    saveGame();
+    if(document.getElementById('planetPanel').style.display === 'flex') openPlanetPanel();
+    return;
+  }
+  return _origBuildShip.call(this, id);
+};
+
+// === 3. shipUid persistence ===
+const _origSave = saveGame;
+window.saveGame = function(){
+  const result = _origSave.apply(this, arguments);
+  if(state){
+    try{
+      const raw = localStorage.getItem(SAVE_KEY);
+      if(raw){
+        const s = JSON.parse(raw);
+        s.shipUid = shipUid;
+        localStorage.setItem(SAVE_KEY, JSON.stringify(s));
+      }
+    } catch(e){}
+  }
+  return result;
+};
+
+const _origLoad = loadGame;
+window.loadGame = function(){
+  const result = _origLoad.apply(this, arguments);
+  if(result){
+    try{
+      const raw = localStorage.getItem(SAVE_KEY);
+      if(raw){
+        const s = JSON.parse(raw);
+        if(s.shipUid && s.shipUid > shipUid){
+          shipUid = s.shipUid;
+        }
+      }
+    } catch(e){}
+  }
+  return result;
+};
+
+// === 4. SOS banner UX (green if fleet at planet) ===
+setInterval(function(){
+  if(!state || !state.sosList) return;
+  const existing = document.getElementById('sosAlert');
+  if(!existing || !state.sosList.length) return;
+  const sos = state.sosList[0];
+  const fleetAtPlanet = state.fleets.some(f => f.posPlanet === sos.planetId && f.ships.length > 0);
+  const text = fleetAtPlanet
+    ? '🛡️ BROŃ ' + sos.planetName + ' — ' + Math.ceil(sos.timer) + 's'
+    : '⚠️ SOS! ' + sos.planetName + ' — wyślij flotę! ' + Math.ceil(sos.timer) + 's';
+  if(existing.textContent !== text){
+    existing.textContent = text;
+  }
+  const bg = fleetAtPlanet ? '#16a34a' : '#dc2626';
+  if(existing.style.background !== bg){
+    existing.style.background = bg;
+    existing.style.boxShadow = '0 0 20px ' + bg;
+  }
+}, 500);
+
+// === 5. Bomber drag diagnostic ===
+let _dragLogged = null;
+function bomberDragDiagnostic(){
+  if(drag && drag.mode === 'ship' && drag.moved && drag.ship && drag.ship.groupId){
+    if(_dragLogged !== drag.ship.uid){
+      _dragLogged = drag.ship.uid;
+      const f = getActiveFleet();
+      if(f){
+        const members = f.ships.filter(s => s.groupId === drag.ship.groupId);
+        const ty = SHIP_TYPES[drag.ship.type];
+        if(ty && ty.isBomber){
+          console.log('[bomber-drag] groupId:', drag.ship.groupId, 'members:', members.length, 'uids:', members.map(s => s.uid));
+          if(members.length !== 4){
+            console.warn('[bomber-drag] Expected 4 bombers in group, got', members.length);
+          }
+        }
+      }
+    }
+  } else if(!drag){
+    _dragLogged = null;
+  }
+  requestAnimationFrame(bomberDragDiagnostic);
+}
+requestAnimationFrame(bomberDragDiagnostic);
+
+})();
+/* ===== KONIEC v22b-2 ===== */
 </script>
 </body>
 </html>
