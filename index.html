@@ -13774,6 +13774,351 @@ window.updateCombat = function(dt){
 
 })();
 /* ===== KONIEC v22a-3 ===== */
+  /* ===== START v22b-1 ===== */
+(function v22b1HegemonyCounterattack(){
+
+// === Constants ===
+const RAGE_THRESHOLD = 5;
+const SOS_TIMER = 45;
+const RAGE_PER_VICTORY = 1;
+const RAGE_REDUCTION_DEFENDED = 3;
+
+// === State helpers ===
+function ensureState(){
+  if(!state) return;
+  if(state.hegemonyRage === undefined) state.hegemonyRage = 0;
+  if(!Array.isArray(state.sosList)) state.sosList = [];
+}
+ensureState();
+
+// === Find player planets ===
+function getPlayerPlanets(){
+  if(!state) return [];
+  const planets = [];
+  const seen = new Set();
+  if(galaxy[0] && galaxy[0].owner === 'player'){
+    planets.push(galaxy[0]); seen.add(0);
+  }
+  for(const f of state.fleets){
+    if(f.posPlanet !== undefined && f.ships.length > 0){
+      const p = galaxy[f.posPlanet];
+      if(p && !seen.has(p.id)){ planets.push(p); seen.add(p.id); }
+    }
+  }
+  for(const k in state.overrides){
+    const ov = state.overrides[k];
+    if(ov.owner === 'player'){
+      const p = galaxy[Number(k)];
+      if(p && !seen.has(p.id)){ planets.push(p); seen.add(p.id); }
+    }
+  }
+  return planets;
+}
+
+// === Counterattack tier ===
+function getCounterattackTier(){
+  const count = getPlayerPlanets().length;
+  if(count <= 5) return 0;
+  if(count <= 10) return 1;
+  return 2;
+}
+
+// === Generate SOS ===
+function generateSOS(planet){
+  ensureState();
+  if(state.sosList.find(s => s.planetId === planet.id)) return null;
+  const sos = {
+    id: 'sos_' + planet.id + '_' + Date.now(),
+    planetId: planet.id,
+    planetName: planet.name,
+    timer: SOS_TIMER,
+    total: SOS_TIMER,
+    tier: getCounterattackTier()
+  };
+  state.sosList.push(sos);
+  showToast('⚠️ SOS! ' + planet.name + ' wzywa pomocy! Wróg zaatakuje za ' + SOS_TIMER + 's!');
+  return sos;
+}
+
+// === Trigger counterattack ===
+function triggerCounterattack(){
+  ensureState();
+  const planets = getPlayerPlanets();
+  if(!planets.length){ showToast('Hegemonia nie ma gdzie kontratakować!'); return; }
+  let target;
+  if(Math.random() < 0.3 && planets.find(p => p.id === 0)){
+    target = planets.find(p => p.id === 0);
+  } else {
+    target = planets[Math.floor(Math.random() * planets.length)];
+  }
+  generateSOS(target);
+}
+
+// === Build counterattack fleet ===
+function buildCounterattackFleet(tier){
+  const types = [];
+  if(typeof enemyType !== 'function'){
+    const fId = 'enemy_fighter_0';
+    const bId = 'enemy_bomber_0';
+    const cId = 'enemy_corvette_0';
+    const frId = 'enemy_frigate_0';
+    const dId = 'enemy_destroyer_0';
+    if(tier === 0){
+      for(let i = 0; i < 4; i++) types.push(fId);
+      for(let i = 0; i < 2; i++) types.push(bId);
+      for(let i = 0; i < 2; i++) types.push(cId);
+    } else if(tier === 1){
+      for(let i = 0; i < 8; i++) types.push(fId);
+      for(let i = 0; i < 4; i++) types.push(bId);
+      types.push(frId);
+      for(let i = 0; i < 2; i++) types.push(cId);
+    } else {
+      for(let i = 0; i < 12; i++) types.push(fId);
+      for(let i = 0; i < 8; i++) types.push(bId);
+      types.push(dId, frId);
+      for(let i = 0; i < 2; i++) types.push(cId);
+    }
+    return types;
+  }
+  if(tier === 0){
+    for(let i = 0; i < 4; i++) types.push(enemyType('fighter', 0, Math.random));
+    for(let i = 0; i < 2; i++) types.push(enemyType('bomber', 0, Math.random));
+    for(let i = 0; i < 2; i++) types.push(enemyType('corvette', 0, Math.random));
+  } else if(tier === 1){
+    for(let i = 0; i < 8; i++) types.push(enemyType('fighter', 1, Math.random));
+    for(let i = 0; i < 4; i++) types.push(enemyType('bomber', 1, Math.random));
+    types.push(enemyType('frigate', 1, Math.random));
+    for(let i = 0; i < 2; i++) types.push(enemyType('corvette', 1, Math.random));
+  } else {
+    for(let i = 0; i < 12; i++) types.push(enemyType('fighter', 2, Math.random));
+    for(let i = 0; i < 8; i++) types.push(enemyType('bomber', 2, Math.random));
+    types.push(enemyType('destroyer', 2, Math.random));
+    types.push(enemyType('frigate', 2, Math.random));
+    for(let i = 0; i < 2; i++) types.push(enemyType('corvette', 2, Math.random));
+  }
+  return types;
+}
+
+// === SOS banner (DOM) ===
+function updateSOSBanner(){
+  const existing = document.getElementById('sosAlert');
+  if(!state || !state.sosList || !state.sosList.length || combat){
+    if(existing) existing.remove();
+    return;
+  }
+  const sos = state.sosList[0];
+  const text = '⚠️ SOS! ' + sos.planetName + ' — ' + Math.ceil(sos.timer) + 's';
+  if(existing){
+    existing.textContent = text;
+  } else {
+    const alert = document.createElement('div');
+    alert.id = 'sosAlert';
+    alert.style.cssText = 'position:fixed;top:130px;left:50%;transform:translateX(-50%);z-index:55;background:#dc2626;color:#fff;padding:8px 14px;border-radius:10px;font-size:13px;font-weight:bold;cursor:pointer;box-shadow:0 0 20px #dc2626;animation:sosPulse 1s infinite;white-space:nowrap';
+    alert.textContent = text;
+    alert.onclick = () => {
+      const planet = galaxy[sos.planetId];
+      if(planet){
+        cam.x = planet.x; cam.y = planet.y;
+        selectedPlanet = planet;
+        view = 'map';
+        closeAllPanels();
+        if(typeof openPlanetInfo === 'function') openPlanetInfo(planet);
+        mapVisited = true;
+      }
+    };
+    document.body.appendChild(alert);
+  }
+}
+
+// CSS animation
+if(!document.getElementById('sosStyle')){
+  const style = document.createElement('style');
+  style.id = 'sosStyle';
+  style.textContent = '@keyframes sosPulse{0%,100%{opacity:1}50%{opacity:0.5}}';
+  document.head.appendChild(style);
+}
+
+// === SOS tick (setInterval) ===
+setInterval(function(){
+  ensureState();
+  if(!state.sosList.length){ updateSOSBanner(); return; }
+  if(combat || travel){ updateSOSBanner(); return; }
+  for(let i = state.sosList.length - 1; i >= 0; i--){
+    const sos = state.sosList[i];
+    sos.timer -= 1;
+    if(sos.timer <= 0){
+      const planet = galaxy[sos.planetId];
+      const playerFleetsAtPlanet = state.fleets.filter(f => f.posPlanet === sos.planetId && f.ships.length > 0);
+      state.sosList.splice(i, 1);
+      if(planet){
+        const enemyTypes = buildCounterattackFleet(sos.tier);
+        if(playerFleetsAtPlanet.length > 0){
+          const fleetIds = playerFleetsAtPlanet.map(f => f.id);
+          try {
+            startCombat(fleetIds, enemyTypes, planet, false);
+            if(combat){
+              combat._isDefense = true;
+              combat._defensePlanetId = sos.planetId;
+            }
+          } catch(e){ console.warn('[v22b-1] defense battle failed:', e); }
+        } else {
+          planet.owner = 'enemy';
+          const ov = getOv(planet);
+          ov.owner = 'enemy';
+          ov.cleared = false;
+          showToast('💀 ' + sos.planetName + ' padła! Hegemonia przejęła planetę.');
+        }
+      }
+      saveGame();
+    }
+  }
+  updateSOSBanner();
+}, 1000);
+
+// === Wrap finishCombat ===
+const _origFinish = finishCombat;
+window.finishCombat = function(outcome, captured){
+  const wasCombat = combat;
+  const planet = wasCombat && wasCombat.planet;
+  const wasDefense = wasCombat && wasCombat._isDefense;
+  const defensePlanetId = wasCombat && wasCombat._defensePlanetId;
+
+  const result = _origFinish.apply(this, arguments);
+
+  ensureState();
+
+  if(outcome === 'victory'){
+    if(wasDefense && defensePlanetId !== undefined){
+      state.hegemonyRage = Math.max(0, (state.hegemonyRage || 0) - RAGE_REDUCTION_DEFENDED);
+      setTimeout(() => showToast('✅ Kontratak odparty! Hegemonia się cofa.'), 500);
+    } else if(planet){
+      state.hegemonyRage = (state.hegemonyRage || 0) + RAGE_PER_VICTORY;
+      if(state.hegemonyRage >= RAGE_THRESHOLD){
+        setTimeout(() => {
+          if(state && !combat && !travel) triggerCounterattack();
+        }, 1500);
+      } else if(state.hegemonyRage === RAGE_THRESHOLD - 1){
+        setTimeout(() => showToast('⚠️ Hegemonia się wścieka! Kontratak za 1 wygraną!'), 500);
+      }
+    }
+  }
+
+  if(outcome === 'defeat' && wasDefense && defensePlanetId !== undefined){
+    const p = galaxy[defensePlanetId];
+    if(p){
+      p.owner = 'enemy';
+      const ov = getOv(p);
+      ov.owner = 'enemy';
+      ov.cleared = false;
+      setTimeout(() => showToast('💀 ' + p.name + ' padła!'), 500);
+    }
+  }
+
+  if(state) saveGame();
+  return result;
+};
+
+// === Wrap drawMap: SOS icon on map ===
+const _origDrawMap = drawMap;
+window.drawMap = function(t){
+  _origDrawMap.apply(this, arguments);
+  if(!state || !state.sosList || !state.sosList.length) return;
+  if(typeof worldToScreen !== 'function') return;
+  for(const sos of state.sosList){
+    const planet = galaxy[sos.planetId];
+    if(!planet) continue;
+    const pos = worldToScreen(planet.x, planet.y);
+    const pulse = 0.5 + 0.5 * Math.sin(t * 6);
+    ctx.save();
+    ctx.translate(pos.x, pos.y - 32);
+    ctx.fillStyle = 'rgba(251, 191, 36, ' + (0.7 + pulse * 0.3) + ')';
+    ctx.beginPath();
+    ctx.arc(0, 0, 14 + pulse * 3, 0, 6.28);
+    ctx.fill();
+    ctx.fillStyle = '#000';
+    ctx.beginPath();
+    ctx.moveTo(0, -8);
+    ctx.lineTo(-7, 6);
+    ctx.lineTo(7, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('!', 0, 4);
+    ctx.fillStyle = '#000';
+    ctx.font = 'bold 10px sans-serif';
+    ctx.fillText(Math.ceil(sos.timer) + 's', 0, 24);
+    ctx.restore();
+  }
+};
+
+// === Save / Load ===
+const _origSave = saveGame;
+window.saveGame = function(){
+  const result = _origSave.apply(this, arguments);
+  if(state){
+    try{
+      localStorage.setItem('hegemony_v22b', JSON.stringify({
+        rage: state.hegemonyRage || 0,
+        sosList: state.sosList || []
+      }));
+    } catch(e){}
+  }
+  return result;
+};
+
+const _origLoad = loadGame;
+window.loadGame = function(){
+  const result = _origLoad.apply(this, arguments);
+  if(result && state){
+    try{
+      const raw = localStorage.getItem('hegemony_v22b');
+      if(raw){
+        const data = JSON.parse(raw);
+        state.hegemonyRage = data.rage || 0;
+        state.sosList = data.sosList || [];
+      } else {
+        state.hegemonyRage = 0;
+        state.sosList = [];
+      }
+    } catch(e){
+      state.hegemonyRage = 0;
+      state.sosList = [];
+    }
+  }
+  return result;
+};
+
+// === New game reset ===
+const _origInit = initNewGame;
+window.initNewGame = function(){
+  const result = _origInit.apply(this, arguments);
+  if(state){
+    state.hegemonyRage = 0;
+    state.sosList = [];
+  }
+  try{ localStorage.removeItem('hegemony_v22b'); } catch(e){}
+  return result;
+};
+
+// === Debug helper ===
+window.getRageStatus = function(){
+  ensureState();
+  return {
+    rage: state.hegemonyRage,
+    threshold: RAGE_THRESHOLD,
+    sosList: state.sosList,
+    playerPlanets: getPlayerPlanets().map(p => ({id: p.id, name: p.name}))
+  };
+};
+
+// Init
+ensureState();
+updateSOSBanner();
+
+})();
+/* ===== KONIEC v22b-1 ===== */
 </script>
 </body>
 </html>
