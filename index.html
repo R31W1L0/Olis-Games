@@ -12979,6 +12979,75 @@ window.drawCombat = function(t){
 
 })();
 /* ===== KONIEC v22a-2 ===== */
+  /* ===== START v22a-2b ===== */
+(function v22a2bExposeHelpers(){
+
+const AVOID_RANGE = 350;
+const AVOID_CONE = 0.5;
+const CHASE_DETECT_RANGE = 1000;
+const CHASE_DETECT_CONE = 0.7;
+
+window.findAvoidAngle = function(s, all, target){
+  const ty = SHIP_TYPES[s.type];
+  if(!ty || !(ty.isFighter || ty.isBomber)) return null;
+  let avoidAngle = null;
+  let bestThreat = Infinity;
+  for(const o of all){
+    if(o === s || o === target || o.hp <= 0 || o.escaped) continue;
+    const odx = o.x - s.x, ody = o.y - s.y;
+    const od = Math.hypot(odx, ody);
+    if(od > AVOID_RANGE || od < 30) continue;
+    const oa = Math.atan2(ody, odx);
+    let da = oa - s.angle;
+    while(da > Math.PI) da -= 6.28;
+    while(da < -Math.PI) da += 6.28;
+    if(Math.abs(da) < AVOID_CONE && od < bestThreat){
+      bestThreat = od;
+      const side = da > 0 ? -1 : 1;
+      avoidAngle = s.angle + side * 1.1;
+    }
+  }
+  return avoidAngle;
+};
+
+window.isBeingChasedBy = function(s, enemies){
+  const ty = SHIP_TYPES[s.type];
+  if(!ty || !ty.isFighter) return false;
+  for(const e of enemies){
+    const et = SHIP_TYPES[e.type];
+    if(!et || !et.isFighter) continue;
+    const edx = e.x - s.x, edy = e.y - s.y;
+    const ed = Math.hypot(edx, edy);
+    if(ed > CHASE_DETECT_RANGE) continue;
+    const ea = Math.atan2(edy, edx);
+    let da = ea - (s.angle + Math.PI);
+    while(da > Math.PI) da -= 6.28;
+    while(da < -Math.PI) da += 6.28;
+    if(Math.abs(da) < CHASE_DETECT_CONE){
+      const eToMe = Math.atan2(-edy, -edx);
+      let eda = eToMe - e.angle;
+      while(eda > Math.PI) eda -= 6.28;
+      while(eda < -Math.PI) eda += 6.28;
+      if(Math.abs(eda) < 0.5) return true;
+    }
+  }
+  return false;
+};
+
+window.findNearestOwnBig = function(s, c){
+  const ownPool = s.side === 'player' ? c.player : c.enemy;
+  let nearest = null, nd = Infinity;
+  for(const o of ownPool){
+    const ot = SHIP_TYPES[o.type];
+    if(!ot || !ot.hangar) continue;
+    const d = Math.hypot(o.x - s.x, o.y - s.y);
+    if(d < nd){ nd = d; nearest = o; }
+  }
+  return { big: nearest, dist: nd };
+};
+
+})();
+/* ===== KONIEC v22a-2b ===== */
 </script>
 </body>
 </html>
