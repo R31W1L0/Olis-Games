@@ -14119,6 +14119,111 @@ updateSOSBanner();
 
 })();
 /* ===== KONIEC v22b-1 ===== */
+  /* ===== START v22b-1b ===== */
+(function v22b1bFixes(){
+
+const RAGE_THRESHOLD = 5;
+const SOS_TIMER = 45;
+
+// === 1. Rage dla baz + toast na każdą wygraną ===
+const _origFinish = finishCombat;
+window.finishCombat = function(outcome, captured){
+  const rageBefore = (state && state.hegemonyRage !== undefined) ? state.hegemonyRage : 0;
+  const result = _origFinish.apply(this, arguments);
+  const rageAfter = (state && state.hegemonyRage !== undefined) ? state.hegemonyRage : 0;
+
+  if(outcome === 'victory'){
+    if(rageAfter > rageBefore){
+      // Planet victory (v22b-1 incremented)
+      const r = rageAfter;
+      setTimeout(() => showToast('😡 Hegemonia: ' + r + '/' + RAGE_THRESHOLD), 500);
+    } else if(rageAfter === rageBefore){
+      // Base victory (v22b-1 didn't increment)
+      state.hegemonyRage = rageAfter + 1;
+      const r = state.hegemonyRage;
+      setTimeout(() => showToast('😡 Hegemonia: ' + r + '/' + RAGE_THRESHOLD), 500);
+      if(r >= RAGE_THRESHOLD){
+        setTimeout(() => {
+          if(!state || combat || travel) return;
+          triggerCounterattackFromBase();
+        }, 1500);
+      }
+    }
+  }
+  return result;
+};
+
+function triggerCounterattackFromBase(){
+  if(!state || !Array.isArray(state.sosList)) return;
+  const planets = [];
+  const seen = new Set();
+  if(galaxy[0] && galaxy[0].owner === 'player'){ planets.push(galaxy[0]); seen.add(0); }
+  for(const f of state.fleets){
+    if(f.posPlanet !== undefined && f.ships.length > 0){
+      const p = galaxy[f.posPlanet];
+      if(p && !seen.has(p.id)){ planets.push(p); seen.add(p.id); }
+    }
+  }
+  for(const k in state.overrides){
+    const ov = state.overrides[k];
+    if(ov.owner === 'player'){
+      const p = galaxy[Number(k)];
+      if(p && !seen.has(p.id)){ planets.push(p); seen.add(p.id); }
+    }
+  }
+  if(!planets.length) return;
+  const target = planets[Math.floor(Math.random() * planets.length)];
+  if(state.sosList.find(s => s.planetId === target.id)) return;
+  const sos = {
+    id: 'sos_' + target.id + '_' + Date.now(),
+    planetId: target.id,
+    planetName: target.name,
+    timer: SOS_TIMER,
+    total: SOS_TIMER,
+    tier: 0
+  };
+  state.sosList.push(sos);
+  showToast('⚠️ SOS! ' + target.name + ' wzywa pomocy! Wróg zaatakuje za ' + SOS_TIMER + 's!');
+}
+
+// === 2. Fix bomber rest bypass ===
+const _origUC = updateCombat;
+window.updateCombat = function(dt){
+  let savedOT = null;
+  if(combat && combat.bomberGroups){
+    for(const gid in combat.bomberGroups){
+      const g = combat.bomberGroups[gid];
+      if(!g || (g.state !== 'rest' && g.state !== 'evade')) continue;
+      const members = combat.player.filter(p => p.groupId === gid && p.hp > 0);
+      for(const m of members){
+        if(m.orderTarget){
+          if(m.orderTarget !== g.targetUid){
+            g.targetUid = m.orderTarget;
+          }
+          if(!savedOT) savedOT = {};
+          savedOT[m.uid] = m.orderTarget;
+          m.orderTarget = null;
+        }
+      }
+    }
+  }
+
+  const result = _origUC.apply(this, arguments);
+
+  if(savedOT && combat){
+    for(const uid in savedOT){
+      const m = combat.player.find(p => p.uid === Number(uid));
+      if(m && m.hp > 0 && !m.orderTarget){
+        m.orderTarget = savedOT[uid];
+      }
+    }
+  }
+
+  return result;
+};
+
+})();
+/* ===== KONIEC v22b-1b ===== */
 </script>
 </body>
 </html>
