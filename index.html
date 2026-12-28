@@ -15642,6 +15642,22 @@ window.startCombat = function(fleetIds, enemyTypes, planet, fromIntel, baseId){
 
 })();
 /* ===== KONIEC v22b-2c ===== */
+  /* ===== START v22b-2c-ISOLATE ===== */
+(function v22b2cIsolate(){
+  // Disable tactics — startCombat wrapper nie ustawia _enemyTactic
+  const _origSC = startCombat;
+  window.startCombat = function(fleetIds, enemyTypes, planet, fromIntel, baseId){
+    const result = _origSC.apply(this, arguments);
+    if(combat){
+      combat._enemyTactic = null;  // ← force disable
+      combat._tacticTimer = 0;
+      combat._focusTargetUid = null;
+      console.log('[v22b-2c-ISOLATE] Tactics disabled — role system used');
+    }
+    return result;
+  };
+})();
+/* ===== KONIEC v22b-2c-ISOLATE ===== */
 </script>
 </body>
 </html>
