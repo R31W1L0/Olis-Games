@@ -17997,6 +17997,89 @@ console.log('[v22b-2e] Bomber per-unit state + stronger avoidance loaded');
 
 })();
 /* ===== KONIEC v22b-2e ===== */
+  /* ===== START v22b-2e-fix ===== */
+(function v22b2eFixApplyTactic(){
+  window.applyTactic = function(s, c, target, enemies, dist, aim, maxR2All, moveAngle, moveSpeed, dt){
+    const ty = SHIP_TYPES[s.type];
+    const tactic = c._enemyTactic;
+    const isSmall = ty.isFighter || ty.isBomber;
+    const cls = ty.clsKey || '';
+    if(tactic === 'assault'){
+      if(dist > maxR2All * 0.65){ moveAngle = aim; moveSpeed = 1; }
+      return { moveAngle, moveSpeed };
+    }
+    if(tactic === 'wave'){
+      const phase = c._tacticTimer || 0;
+      if(isSmall){
+        if(dist > maxR2All * 0.65){ moveAngle = aim; moveSpeed = 1; }
+      } else if(cls === 'corvette' || cls === 'frigate'){
+        if(phase < 30){ moveSpeed = 0; }
+        else if(dist > maxR2All * 0.65){ moveAngle = aim; moveSpeed = 1; }
+      } else {
+        if(phase < 50){ moveSpeed = 0; }
+        else if(dist > maxR2All * 0.65){ moveAngle = aim; moveSpeed = 1; }
+      }
+      return { moveAngle, moveSpeed };
+    }
+    if(tactic === 'pincer'){
+      const side = s.flankSide || ((s.uid % 2) ? 1 : -1);
+      let pcx = 0, pcy = 0, pc = 0;
+      for(const p of c.player){ if(p.hp > 0 && !p.arriving){ pcx += p.x; pcy += p.y; pc++; } }
+      if(pc){ pcx /= pc; pcy /= pc; }
+      const fx = pcx + 300, fy = pcy + side * Math.min(2500, COMBAT_HALF_Y * 0.55);
+      const fd = Math.hypot(fx - s.x, fy - s.y);
+      if(fd > 420){ moveAngle = Math.atan2(fy - s.y, fx - s.x); moveSpeed = 1; }
+      else if(dist > maxR2All * 0.65){ moveAngle = aim; moveSpeed = 1; }
+      return { moveAngle, moveSpeed };
+    }
+    if(tactic === 'siege'){
+      const orbitR = maxR2All * 0.80;
+      if(dist > orbitR * 1.15){ moveAngle = aim; moveSpeed = 1; }
+      else if(dist < orbitR * 0.75){ moveAngle = aim + Math.PI; moveSpeed = 1; }
+      else {
+        if(!s._tacticOrbitSide) s._tacticOrbitSide = (s.uid % 2) ? 1 : -1;
+        moveAngle = aim + s._tacticOrbitSide * Math.PI * 0.5;
+        moveSpeed = 0.8;
+      }
+      return { moveAngle, moveSpeed };
+    }
+    if(tactic === 'focus'){
+      if(dist > maxR2All * 0.65){ moveAngle = aim; moveSpeed = 1; }
+      return { moveAngle, moveSpeed };
+    }
+    if(tactic === 'screen'){
+      if(isSmall){
+        let cx = 0, cy = 0, cnt = 0;
+        for(const e of c.enemy){
+          if(e.hp <= 0 || e.escaped) continue;
+          const ety = SHIP_TYPES[e.type];
+          if(ety && (ety.isFighter || ety.isBomber || ety.isBase)) continue;
+          cx += e.x; cy += e.y; cnt++;
+        }
+        if(cnt > 0){
+          cx /= cnt; cy /= cnt;
+          const orbitR = 400;
+          const dToC = Math.hypot(cx - s.x, cy - s.y);
+          if(dToC > orbitR * 1.2){ moveAngle = Math.atan2(cy - s.y, cx - s.x); moveSpeed = 0.8; }
+          else if(dToC < orbitR * 0.8){ moveAngle = Math.atan2(s.y - cy, s.x - cx); moveSpeed = 0.6; }
+          else {
+            if(!s._screenSide) s._screenSide = (s.uid % 2) ? 1 : -1;
+            moveAngle = Math.atan2(cy - s.y, cx - s.x) + s._screenSide * Math.PI * 0.5;
+            moveSpeed = 0.5;
+          }
+        } else {
+          if(dist > maxR2All * 0.65){ moveAngle = aim; moveSpeed = 1; }
+        }
+      } else {
+        if(dist > maxR2All * 0.65){ moveAngle = aim; moveSpeed = 0.5; }
+      }
+      return { moveAngle, moveSpeed };
+    }
+    return { moveAngle, moveSpeed };
+  };
+  console.log('[v22b-2e-fix] window.applyTactic restored');
+})();
+/* ===== KONIEC v22b-2e-fix ===== */
 </script>
 </body>
 </html>
