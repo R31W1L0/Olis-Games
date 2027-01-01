@@ -18080,6 +18080,541 @@ console.log('[v22b-2e] Bomber per-unit state + stronger avoidance loaded');
   console.log('[v22b-2e-fix] window.applyTactic restored');
 })();
 /* ===== KONIEC v22b-2e-fix ===== */
+  /* ===== START v22c-1 ===== */
+(function v22c1StationRedesignAndBuild(){
+
+// ===== STATION ARCHETYPES + LEVELS =====
+const STATION_ARCHETYPES = ['ring', 'asteroid', 'cross', 'truss'];
+const STATION_DESIGN_CACHE = {};
+
+function genStationDesign(archetype, level){
+  const key = 'station_' + archetype + '_' + level;
+  if(STATION_DESIGN_CACHE[key]) return STATION_DESIGN_CACHE[key];
+
+  const D = {
+    L0: 300, W0: 300,
+    main: [], wings: [], details: [],
+    engines: [], bridges: [], hangars: [],
+    guns: [],
+    tailW: 0.5, spinal: false,
+    dmgNorm: 1,
+    archetype, level
+  };
+
+  function circlePts(cx, cy, r, N){
+    N = N || 16;
+    const pts = [];
+    for(let i = 0; i < N; i++){
+      const a = (i / N) * Math.PI * 2;
+      pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+    }
+    return pts;
+  }
+  function addCircle(cx, cy, r, tone){
+    D.main.push({ pts: circlePts(cx, cy, r), tone });
+  }
+  function addDonut(cx, cy, outerR, innerR, tone){
+    const N = 24;
+    const pts = [];
+    for(let i = 0; i < N; i++){
+      const a = (i / N) * Math.PI * 2;
+      pts.push([cx + Math.cos(a) * outerR, cy + Math.sin(a) * outerR]);
+    }
+    for(let i = N - 1; i >= 0; i--){
+      const a = (i / N) * Math.PI * 2;
+      pts.push([cx + Math.cos(a) * innerR, cy + Math.sin(a) * innerR]);
+    }
+    D.main.push({ pts, tone });
+  }
+  function addRect(x1, y1, x2, y2, tone){
+    D.main.push({ pts: [[x1, y1], [x2, y1], [x2, y2], [x1, y2]], tone });
+  }
+  function addSpoke(angle, innerR, outerR, width, tone){
+    const c = Math.cos(angle), s = Math.sin(angle);
+    const pc = -s, ps = c;
+    const w = width / 2;
+    const x1 = c * innerR, y1 = s * innerR;
+    const x2 = c * outerR, y2 = s * outerR;
+    D.main.push({ pts: [
+      [x1 + pc * w, y1 + ps * w],
+      [x2 + pc * w, y2 + ps * w],
+      [x2 - pc * w, y2 - ps * w],
+      [x1 - pc * w, y1 - ps * w]
+    ], tone });
+  }
+  function addBeam(x1, y1, x2, y2, width, tone){
+    const dx = x2 - x1, dy = y2 - y1;
+    const len = Math.hypot(dx, dy);
+    if(len < 0.001) return;
+    const pc = -dy / len, ps = dx / len;
+    const w = width / 2;
+    D.main.push({ pts: [
+      [x1 + pc * w, y1 + ps * w],
+      [x2 + pc * w, y2 + ps * w],
+      [x2 - pc * w, y2 - ps * w],
+      [x1 - pc * w, y1 - ps * w]
+    ], tone });
+  }
+  function addGun(u, v, prio){ D.guns.push({ u, v, prio: prio || 1 }); }
+
+  // ===== RING =====
+  if(archetype === 'ring'){
+    const lv = {
+      1: { r: 0.55, t: 0.07, sp: 2, hub: 0.16, tower: false, guns: 4 },
+      2: { r: 0.62, t: 0.09, sp: 4, hub: 0.18, tower: true, guns: 6 },
+      3: { r: 0.70, t: 0.11, sp: 4, hub: 0.20, tower: true, secondRing: true, guns: 8 },
+      4: { r: 0.78, t: 0.13, sp: 6, hub: 0.22, tower: true, secondRing: true, outerRing: true, guns: 12 }
+    }[level];
+    addDonut(0, 0, lv.r + lv.t / 2, lv.r - lv.t / 2, 0);
+    if(lv.secondRing) addDonut(0, 0, lv.r * 0.55 + lv.t * 0.4, lv.r * 0.55 - lv.t * 0.4, 1);
+    if(lv.outerRing) addDonut(0, 0, lv.r * 1.25 + lv.t / 3, lv.r * 1.25 - lv.t / 3, 1);
+    for(let i = 0; i < lv.sp; i++){
+      const a = (i / lv.sp) * Math.PI * 2 + Math.PI / 4;
+      addSpoke(a, lv.hub, lv.r - lv.t / 2, 0.045, 1);
+    }
+    addCircle(0, 0, lv.hub, 1);
+    addCircle(0, 0, lv.hub * 0.6, 2);
+    if(lv.tower){
+      addRect(-0.05, -0.05, 0.05, 0.05, 2);
+      addRect(-0.025, -0.025, 0.025, 0.025, 1);
+      addSpoke(-Math.PI / 2, 0.05, 0.18, 0.008, 2);
+      addSpoke(-Math.PI / 2 - 0.3, 0.05, 0.13, 0.006, 2);
+      addSpoke(-Math.PI / 2 + 0.3, 0.05, 0.13, 0.006, 2);
+    }
+    for(let i = 0; i < lv.guns; i++){
+      const a = (i / lv.guns) * Math.PI * 2;
+      const r = lv.r + lv.t / 2 - 0.02;
+      addGun(Math.cos(a) * r, Math.sin(a) * r, 1);
+    }
+  }
+
+  // ===== ASTEROID =====
+  else if(archetype === 'asteroid'){
+    const lv = {
+      1: { rockR: 0.58, mods: 1, guns: 4, towers: 0 },
+      2: { rockR: 0.65, mods: 2, guns: 6, towers: 1 },
+      3: { rockR: 0.72, mods: 3, guns: 8, towers: 2 },
+      4: { rockR: 0.80, mods: 4, guns: 12, towers: 3 }
+    }[level];
+    const rng = rand(level * 997 + 13);
+    const rockPts = [];
+    const N = 14;
+    for(let i = 0; i < N; i++){
+      const a = (i / N) * Math.PI * 2;
+      const r = lv.rockR * (0.78 + rng() * 0.44);
+      rockPts.push([Math.cos(a) * r, Math.sin(a) * r]);
+    }
+    D.main.push({ pts: rockPts, tone: 0 });
+    const innerPts = rockPts.map(p => [p[0] * 0.65, p[1] * 0.65]);
+    D.main.push({ pts: innerPts, tone: 1 });
+    for(let i = 0; i < lv.mods; i++){
+      const a = (i / lv.mods) * Math.PI * 2 + 0.3;
+      const r = lv.rockR * 0.55;
+      const cx = Math.cos(a) * r, cy = Math.sin(a) * r;
+      const sz = 0.12;
+      addRect(cx - sz, cy - sz, cx + sz, cy + sz, 2);
+      addRect(cx - sz * 0.35, cy - sz * 0.35, cx + sz * 0.35, cy + sz * 0.35, 1);
+    }
+    for(let i = 0; i < lv.towers; i++){
+      const a = (i / Math.max(1, lv.towers)) * Math.PI * 2 + 0.8;
+      const r = lv.rockR * 0.35;
+      const cx = Math.cos(a) * r, cy = Math.sin(a) * r;
+      addRect(cx - 0.04, cy - 0.04, cx + 0.04, cy + 0.04, 2);
+      addSpoke(a, 0.04, 0.16, 0.008, 2);
+    }
+    for(let i = 0; i < lv.guns; i++){
+      const a = (i / lv.guns) * Math.PI * 2;
+      const r = lv.rockR * 0.82;
+      addGun(Math.cos(a) * r, Math.sin(a) * r, 1);
+    }
+  }
+
+  // ===== CROSS =====
+  else if(archetype === 'cross'){
+    const lv = {
+      1: { armLen: 0.32, armW: 0.11, hubR: 0.15, docks: 2, guns: 4 },
+      2: { armLen: 0.38, armW: 0.13, hubR: 0.17, docks: 3, guns: 6 },
+      3: { armLen: 0.44, armW: 0.15, hubR: 0.19, docks: 4, guns: 8 },
+      4: { armLen: 0.50, armW: 0.17, hubR: 0.21, docks: 6, guns: 12 }
+    }[level];
+    addCircle(0, 0, lv.hubR, 1);
+    addCircle(0, 0, lv.hubR * 0.65, 2);
+    for(let i = 0; i < 4; i++){
+      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      const c = Math.cos(a), s = Math.sin(a);
+      const x1 = c * lv.hubR * 0.7, y1 = s * lv.hubR * 0.7;
+      const x2 = c * (lv.hubR + lv.armLen), y2 = s * (lv.hubR + lv.armLen);
+      const pc = -s, ps = c;
+      const w = lv.armW / 2;
+      D.main.push({ pts: [
+        [x1 + pc * w, y1 + ps * w],
+        [x2 + pc * w, y2 + ps * w],
+        [x2 - pc * w, y2 - ps * w],
+        [x1 - pc * w, y1 - ps * w]
+      ], tone: 0 });
+      addCircle(x2, y2, lv.armW * 0.55, 1);
+      const dockCount = Math.ceil(lv.docks / 4);
+      for(let d = 0; d < dockCount; d++){
+        const t = (d + 0.5) / dockCount;
+        const px = x1 + (x2 - x1) * t;
+        const py = y1 + (y2 - y1) * t;
+        const dw = lv.armW * 0.4;
+        D.main.push({ pts: [
+          [px + pc * w + (x2 - x1) * 0.06 + pc * dw * 0.5, py + ps * w + (y2 - y1) * 0.06 + ps * dw * 0.5],
+          [px + pc * w - (x2 - x1) * 0.06 + pc * dw * 0.5, py + ps * w - (y2 - y1) * 0.06 + ps * dw * 0.5],
+          [px + pc * w - (x2 - x1) * 0.06 - pc * dw * 0.5, py + ps * w - (y2 - y1) * 0.06 - ps * dw * 0.5],
+          [px + pc * w + (x2 - x1) * 0.06 - pc * dw * 0.5, py + ps * w + (y2 - y1) * 0.06 - ps * dw * 0.5]
+        ], tone: 2 });
+      }
+    }
+    addRect(-0.05, -0.05, 0.05, 0.05, 2);
+    addRect(-0.025, -0.025, 0.025, 0.025, 1);
+    addSpoke(-Math.PI / 2, 0.05, 0.16, 0.008, 2);
+    for(let i = 0; i < lv.guns; i++){
+      const a = (i / lv.guns) * Math.PI * 2;
+      const r = lv.hubR + lv.armLen * (i % 2 === 0 ? 0.9 : 0.5);
+      addGun(Math.cos(a) * r, Math.sin(a) * r, 1);
+    }
+  }
+
+  // ===== TRUSS =====
+  else if(archetype === 'truss'){
+    const lv = {
+      1: { triR: 0.42, hubR: 0.11, guns: 4, thick: 0.04 },
+      2: { triR: 0.50, hubR: 0.13, guns: 6, thick: 0.045 },
+      3: { triR: 0.58, hubR: 0.15, guns: 8, thick: 0.05 },
+      4: { triR: 0.65, hubR: 0.17, guns: 12, thick: 0.055 }
+    }[level];
+    const hubPositions = [];
+    for(let i = 0; i < 3; i++){
+      const a = (i / 3) * Math.PI * 2 - Math.PI / 2;
+      const cx = Math.cos(a) * lv.triR, cy = Math.sin(a) * lv.triR;
+      hubPositions.push({ x: cx, y: cy });
+      addCircle(cx, cy, lv.hubR, 1);
+      addCircle(cx, cy, lv.hubR * 0.6, 2);
+    }
+    for(let i = 0; i < 3; i++){
+      const p1 = hubPositions[i], p2 = hubPositions[(i + 1) % 3];
+      addBeam(p1.x, p1.y, p2.x, p2.y, lv.thick, 0);
+      const mx = (p1.x + p2.x) / 2, my = (p1.y + p2.y) / 2;
+      addBeam(p1.x, p1.y, mx, my, lv.thick * 0.5, 1);
+    }
+    addCircle(0, 0, lv.hubR * 0.85, 1);
+    addCircle(0, 0, lv.hubR * 0.5, 2);
+    for(const h of hubPositions){
+      addSpoke(Math.atan2(h.y, h.x), lv.hubR, lv.hubR + 0.14, 0.008, 2);
+    }
+    for(let i = 0; i < lv.guns; i++){
+      if(i < 3){
+        const h = hubPositions[i];
+        const a = (i / 3) * Math.PI * 2 + 0.5;
+        addGun(h.x + Math.cos(a) * lv.hubR, h.y + Math.sin(a) * lv.hubR, 1);
+      } else {
+        const ei = (i - 3) % 3;
+        const p1 = hubPositions[ei], p2 = hubPositions[(ei + 1) % 3];
+        const t = ((i - 3) / 3) % 1;
+        const px = p1.x + (p2.x - p1.x) * (0.3 + t * 0.4);
+        const py = p1.y + (p2.y - p1.y) * (0.3 + t * 0.4);
+        addGun(px, py, 1);
+      }
+    }
+  }
+
+  // ===== Assign gun sizes =====
+  const sizeList = {
+    1: ['s', 's', 'm', 'm'],
+    2: ['s', 's', 'm', 'm', 'm', 'l'],
+    3: ['s', 'm', 'm', 'm', 'l', 'l', 'l', 'xl'],
+    4: ['s', 's', 'm', 'm', 'l', 'l', 'l', 'l', 'xl', 'xl', 'xl', 'xl']
+  }[level] || ['m'];
+
+  while(D.guns.length > sizeList.length) D.guns.pop();
+  while(D.guns.length < sizeList.length) D.guns.push({ u: 0.3, v: 0, prio: 0 });
+
+  sizeList.sort((a, b) => GUN_STATS[b].dmgMult - GUN_STATS[a].dmgMult);
+  D.guns.forEach((g, i) => {
+    const sz = sizeList[i] || 'm';
+    g.size = sz;
+    const st = GUN_STATS[sz];
+    g.dmgMult = st.dmgMult;
+    g.cdMult = st.cdMult;
+    g.rangeMult = st.rangeMult;
+    g.projSize = st.projSize;
+    g.turn = st.turn;
+    g.szFactor = st.szFactor;
+    g.barrels = sz === 's' ? 1 : sz === 'm' ? 2 : sz === 'l' ? 2 : 3;
+  });
+
+  const totalPower = D.guns.reduce((a, g) => a + g.dmgMult / g.cdMult, 0) || 1;
+  D.dmgNorm = 2.2 / totalPower;
+
+  STATION_DESIGN_CACHE[key] = D;
+  return D;
+}
+
+// ===== Station stats =====
+const STATION_STATS = {
+  1: { hp: 8000, shield: 2000, guns: 4, docks: 2, baseSize: 0, len: 300, wid: 300 },
+  2: { hp: 20000, shield: 5000, guns: 6, docks: 3, baseSize: 1, len: 420, wid: 420 },
+  3: { hp: 70000, shield: 16000, guns: 8, docks: 6, baseSize: 2, len: 560, wid: 560 },
+  4: { hp: 150000, shield: 35000, guns: 12, docks: 8, baseSize: 3, len: 700, wid: 700 }
+};
+
+const STATION_UPGRADE_COSTS = {
+  2: { c: 15000, m: 4000, cr: 80, time: 60 },
+  3: { c: 40000, m: 10000, cr: 200, time: 120 },
+  4: { c: 120000, m: 30000, cr: 600, time: 240 }
+};
+
+// ===== Create 16 station types =====
+for(const arch of STATION_ARCHETYPES){
+  for(let lvl = 1; lvl <= 4; lvl++){
+    const id = 'station_' + arch + '_' + lvl;
+    const st = STATION_STATS[lvl];
+    const type = {
+      id, name: 'Stacja ' + arch.charAt(0).toUpperCase() + arch.slice(1) + ' L' + lvl,
+      cls: 'Stacja kosmiczna', clsKey: 'base', style: 'base',
+      side: 'player',
+      hp: st.hp, shield: st.shield,
+      speed: 0, dmg: 10, rate: 0.7, range: 500,
+      len: st.len, wid: st.wid,
+      turrets: st.guns,
+      scale: 1,
+      isBase: true, isStation: true,
+      baseSize: st.baseSize,
+      _archetype: arch, _level: lvl,
+      _docks: st.docks,
+      isFighter: false, isBomber: false,
+      _stationDesign: true
+    };
+    SHIP_TYPES[id] = type;
+    type.design = genStationDesign(arch, lvl);
+  }
+}
+
+// ===== Override getDesign =====
+const _origGetDesign = getDesign;
+window.getDesign = function(type){
+  if(type && type._stationDesign){
+    const key = 'station_' + type._archetype + '_' + type._level;
+    if(STATION_DESIGN_CACHE[key]){ type.design = STATION_DESIGN_CACHE[key]; return STATION_DESIGN_CACHE[key]; }
+    const D = genStationDesign(type._archetype, type._level);
+    type.design = D;
+    return D;
+  }
+  if(type && type.id === 'base_outpost'){
+    const D = genStationDesign('asteroid', 1);
+    type.design = D;
+    return D;
+  }
+  if(type && type.id === 'base_station'){
+    const D = genStationDesign('ring', 2);
+    type.design = D;
+    return D;
+  }
+  if(type && type.id === 'base_citadel'){
+    const D = genStationDesign('cross', 3);
+    type.design = D;
+    return D;
+  }
+  if(type && type.id === 'base_fortress'){
+    const D = genStationDesign('truss', 4);
+    type.design = D;
+    return D;
+  }
+  return _origGetDesign.call(this, type);
+};
+
+// Refresh design cache for base types
+for(const bid of ['base_outpost', 'base_station', 'base_citadel', 'base_fortress']){
+  const t = SHIP_TYPES[bid];
+  if(t){
+    delete DESIGN_CACHE[bid];
+    delete t.design;
+    getDesign(t);
+  }
+}
+
+// ===== ov.station data =====
+function pickArchetypeForPlanet(planetId){
+  return STATION_ARCHETYPES[planetId % 4];
+}
+
+function ensureStation(planet){
+  if(!planet) return null;
+  const ov = getOv(planet);
+  if(!ov.station){
+    ov.station = {
+      level: 1,
+      archetype: pickArchetypeForPlanet(planet.id),
+      docks: STATION_STATS[1].docks,
+      upgrading: false,
+      upgradeLeft: 0,
+      upgradeTotal: 0,
+      _upgradeTo: null
+    };
+  }
+  return ov.station;
+}
+
+function autoStationAll(){
+  if(!state) return;
+  if(galaxy[0]){
+    const ov = getOv(galaxy[0]);
+    ov.owner = 'player';
+    ensureStation(galaxy[0]);
+  }
+  for(const k in state.overrides){
+    const ov = state.overrides[k];
+    if(ov.owner === 'player'){
+      const p = galaxy[Number(k)];
+      if(p) ensureStation(p);
+    }
+  }
+}
+
+if(state) autoStationAll();
+
+const _origInit = initNewGame;
+window.initNewGame = function(){
+  const result = _origInit.apply(this, arguments);
+  autoStationAll();
+  return result;
+};
+
+const _origLoad = loadGame;
+window.loadGame = function(){
+  const result = _origLoad.apply(this, arguments);
+  if(result) autoStationAll();
+  return result;
+};
+
+// ===== Upgrade =====
+window.startStationUpgrade = function(planetId){
+  const planet = galaxy[planetId];
+  if(!planet) return;
+  const st = ensureStation(planet);
+  if(!st) return;
+  if(st.upgrading){ showToast('Stacja już się rozbudowuje'); return; }
+  const nextLvl = st.level + 1;
+  if(nextLvl > 4){ showToast('Maksymalny poziom'); return; }
+  const cost = STATION_UPGRADE_COSTS[nextLvl];
+  if(!cost) return;
+  if(state.credits < cost.c || state.materials < cost.m || state.crew < cost.cr){
+    showToast('Za mało zasobów!'); return;
+  }
+  state.credits -= cost.c;
+  state.materials -= cost.m;
+  state.crew -= cost.cr;
+  st.upgrading = true;
+  st.upgradeLeft = cost.time;
+  st.upgradeTotal = cost.time;
+  st._upgradeTo = nextLvl;
+  updateTopbar(true);
+  saveGame();
+  showToast('Rozbudowa stacji L' + nextLvl + ' (' + cost.time + 's)');
+  if(document.getElementById('planetPanel').style.display === 'flex'){
+    if(typeof openPlanetPanel === 'function') openPlanetPanel();
+  }
+};
+
+setInterval(function(){
+  if(!state || combat) return;
+  let changed = false;
+  for(const k in state.overrides){
+    const ov = state.overrides[k];
+    if(ov.station && ov.station.upgrading){
+      ov.station.upgradeLeft -= 1;
+      if(ov.station.upgradeLeft <= 0){
+        ov.station.level = ov.station._upgradeTo || ov.station.level + 1;
+        ov.station.docks = STATION_STATS[ov.station.level].docks;
+        ov.station.upgrading = false;
+        ov.station.upgradeLeft = 0;
+        ov.station._upgradeTo = null;
+        const planet = galaxy[Number(k)];
+        if(planet) showToast('Stacja na ' + planet.name + ' → L' + ov.station.level);
+        changed = true;
+      }
+    }
+  }
+  if(changed) saveGame();
+}, 1000);
+
+// ===== Panel section =====
+function buildStationSectionHtml(planet, st){
+  const stType = SHIP_TYPES['station_' + st.archetype + '_' + st.level];
+  if(!stType) return '';
+  let html = '<div class="title">🛰️ Stacja kosmiczna</div>';
+  html += '<div class="row"><span>Poziom</span><b>' + st.level + ' / 4</b></div>';
+  html += '<div class="row"><span>Typ</span><b>' + st.archetype + '</b></div>';
+  html += '<div class="row"><span>HP</span><b>' + stType.hp + '</b></div>';
+  html += '<div class="row"><span>Tarcza</span><b>' + stType.shield + '</b></div>';
+  html += '<div class="row"><span>Działa</span><b>' + stType.turrets + '</b></div>';
+  html += '<div class="row"><span>Doki</span><b>' + st.docks + ' (wolne: ' + st.docks + ')</b></div>';
+  if(st.upgrading){
+    html += '<div class="row"><span>Rozbudowa</span><b>' + Math.ceil(st.upgradeLeft) + 's</b></div>';
+  } else {
+    const nextLvl = st.level + 1;
+    if(nextLvl <= 4){
+      const cost = STATION_UPGRADE_COSTS[nextLvl];
+      html += '<button class="btn primary" onclick="startStationUpgrade(' + planet.id + ')">🛰️ Rozbuduj do L' + nextLvl + ' (' + cost.c + '💰 ' + cost.m + '⛏️ ' + cost.cr + '👥, ' + cost.time + 's)</button>';
+    } else {
+      html += '<div class="small">Maksymalny poziom (L4)</div>';
+    }
+  }
+  return html;
+}
+
+function appendStationSectionToPanel(planet){
+  if(!planet) return;
+  const ov = getOv(planet);
+  if(ov.owner !== 'player' && planet.owner !== 'player') return;
+  const st = ensureStation(planet);
+  if(!st) return;
+  const panel = document.getElementById('planetPanel');
+  if(!panel || panel.style.display !== 'flex') return;
+  if(panel.querySelector('#stationSection')) return;
+  const html = buildStationSectionHtml(planet, st);
+  const div = document.createElement('div');
+  div.id = 'stationSection';
+  div.innerHTML = html;
+  panel.appendChild(div);
+}
+
+if(typeof openPlanetInfo === 'function'){
+  const _origOPI = openPlanetInfo;
+  window.openPlanetInfo = function(planet){
+    const r = _origOPI.apply(this, arguments);
+    setTimeout(() => appendStationSectionToPanel(planet), 50);
+    return r;
+  };
+}
+
+if(typeof openPlanetPanel === 'function'){
+  const _origOPP = openPlanetPanel;
+  window.openPlanetPanel = function(){
+    const r = _origOPP.apply(this, arguments);
+    setTimeout(() => appendStationSectionToPanel(selectedPlanet), 50);
+    return r;
+  };
+}
+
+// ===== Save shipUid not needed (already in v22b-2) =====
+// But check: state.overrides is saved via saveGame → includes ov.station automatically
+// Good.
+
+// Debug
+window.debugStationInfo = function(planetId){
+  const p = galaxy[planetId];
+  if(!p) return null;
+  const ov = getOv(p);
+  return ov.station || null;
+};
+
+console.log('[v22c-1] Station redesign + build loaded — 16 station types + 4 base redesigns');
+
+})();
+/* ===== KONIEC v22c-1 ===== */
 </script>
 </body>
 </html>
