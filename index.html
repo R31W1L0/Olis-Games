@@ -18615,6 +18615,233 @@ console.log('[v22c-1] Station redesign + build loaded — 16 station types + 4 b
 
 })();
 /* ===== KONIEC v22c-1 ===== */
+  /* ===== START v22c-2 ===== */
+(function v22c2StationView(){
+  let stationViewActive = false;
+
+  console.log('[v22c-2] Station view init. drawFleet:', typeof window.drawFleet);
+
+  // === DRAW STATION VIEW ===
+  function drawStationView(t) {
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#03050c';
+    ctx.fillRect(0, 0, W, H);
+
+    // Stars
+    ctx.globalAlpha = 0.32;
+    for(const st of starsBg){
+      const x = ((st.x + 3000) % 6000 + 6000) % 6000 / 6000 * W;
+      const y = ((st.y + 3000) % 6000 + 6000) % 6000 / 6000 * H;
+      ctx.fillStyle = st.c;
+      ctx.fillRect(x, y, st.s, st.s);
+    }
+    ctx.globalAlpha = 1;
+
+    const planet = selectedPlanet || galaxy[0];
+    if(!planet) return;
+    const ov = getOv(planet);
+    const st = ov.station;
+    if(!st) return;
+
+    const stType = SHIP_TYPES['station_' + st.archetype + '_' + st.level];
+    if(!stType || !stType.design) return;
+
+    const cx = W / 2;
+    const cy = H / 2 - 60;
+    const stationSize = Math.min(W * 0.55, H * 0.45);
+    const stationScale = stationSize / (stType.len || 300);
+
+    // Fake station for drawShip
+    const fakeStation = {
+      type: 'station_' + st.archetype + '_' + st.level,
+      side: 'player', angle: 0,
+      hp: stType.hp, maxHp: stType.hp,
+      shield: stType.shield, maxShield: stType.shield,
+      gunAngles: new Array(stType.design.guns.length).fill(0),
+      gunCds: new Array(stType.design.guns.length).fill(0),
+      gunRecoil: new Array(stType.design.guns.length).fill(0),
+      uid: 999999, name: 'Station'
+    };
+    drawShip(ctx, fakeStation, cx, cy, 0, stationScale, t, { showShield: true });
+
+    // Fleet ships in orbit
+    const fleetShips = [];
+    for(const f of state.fleets){
+      if(f.posPlanet === planet.id){
+        for(const sh of f.ships) fleetShips.push(sh);
+      }
+    }
+    if(fleetShips.length > 0){
+      const orbitR = Math.max(stationSize * 0.55, 180);
+      for(let i = 0; i < fleetShips.length; i++){
+        const sh = fleetShips[i];
+        const ty = SHIP_TYPES[sh.type];
+        if(!ty || !ty.design) continue;
+        const a = (i / fleetShips.length) * Math.PI * 2 - Math.PI / 2;
+        const px = cx + Math.cos(a) * orbitR;
+        const py = cy + Math.sin(a) * orbitR;
+        const shipScale = Math.max(1, Math.min(3, 60 / (ty.len || 60)));
+        const shipAngle = a + Math.PI / 2;
+        const fakeShip = {
+          type: sh.type, side: 'player', angle: shipAngle,
+          hp: sh.hp, maxHp: sh.maxHp,
+          shield: sh.shield || 0, maxShield: sh.maxShield || 0,
+          gunAngles: new Array(ty.design.guns.length).fill(shipAngle),
+          gunCds: new Array(ty.design.guns.length).fill(0),
+          gunRecoil: new Array(ty.design.guns.length).fill(0),
+          uid: sh.uid, name: sh.name
+        };
+        drawShip(ctx, fakeShip, px, py, shipAngle, shipScale, t, {});
+      }
+    }
+
+    // Docks (bottom row)
+    const dockCount = st.docks;
+    if(dockCount > 0){
+      const dockW = 70, dockH = 45, dockGap = 10;
+      const totalW = dockCount * dockW + (dockCount - 1) * dockGap;
+      const startX = (W - totalW) / 2;
+      const dockY = H - 280;
+      for(let i = 0; i < dockCount; i++){
+        const x = startX + i * (dockW + dockGap);
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.15)';
+        ctx.fillRect(x, dockY, dockW, dockH);
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(x, dockY, dockW, dockH);
+        ctx.fillStyle = '#fbbf24';
+        ctx.font = 'bold 10px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('DOK ' + (i + 1), x + dockW / 2, dockY + 18);
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '9px sans-serif';
+        ctx.fillText('EMPTY', x + dockW / 2, dockY + 35);
+      }
+    }
+
+    // Title
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = 'bold 16px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('🛰️ ' + planet.name + ' — Stacja ' + st.archetype + ' (L' + st.level + ')', W / 2, 80);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '11px sans-serif';
+    ctx.fillText('HP: ' + stType.hp + '  •  Tarcza: ' + stType.shield + '  •  Działa: ' + stType.turrets + '  •  Doki: ' + st.docks, W / 2, 102);
+    ctx.fillStyle = '#64748b';
+    ctx.font = '10px sans-serif';
+    ctx.fillText('Kliknij ✕ w panelu aby zamknąć', W / 2, 122);
+  }
+
+  // === WRAP drawFleet ===
+  if(typeof window.drawFleet === 'function'){
+    const _orig = window.drawFleet;
+    window.drawFleet = function(t){
+      if(stationViewActive){ drawStationView(t); return; }
+      _orig.call(this, t);
+    };
+    console.log('[v22c-2] drawFleet wrapped');
+  } else {
+    console.warn('[v22c-2] drawFleet not found — trying alternatives');
+    ['render', 'loop', 'tick', 'draw', 'gameLoop', 'frame'].forEach(name => {
+      if(typeof window[name] === 'function'){
+        console.log('[v22c-2] wrapping alternative:', name);
+        const _orig = window[name];
+        window[name] = function(t){
+          if(stationViewActive){ drawStationView(t || performance.now()); return; }
+          return _orig.apply(this, arguments);
+        };
+      }
+    });
+  }
+
+  // === PANEL ===
+  window.openStationPanel = function(planetId){
+    const planet = galaxy[planetId];
+    if(!planet) return;
+    const ov = getOv(planet);
+    const st = ov.station;
+    if(!st) return;
+    const stType = SHIP_TYPES['station_' + st.archetype + '_' + st.level];
+    if(!stType) return;
+
+    let html = '<div class="title">🛰️ ' + planet.name + ' — Stacja <button class="btn" style="padding:4px 8px;font-size:11px" onclick="closeStationView()">✕</button></div>';
+    html += '<div class="small">' + st.archetype + ' • Poziom ' + st.level + '/4</div>';
+    html += '<div class="row"><span>HP</span><b>' + stType.hp + '</b></div>';
+    html += '<div class="row"><span>Tarcza</span><b>' + stType.shield + '</b></div>';
+    html += '<div class="row"><span>Działa</span><b>' + stType.turrets + '</b></div>';
+    html += '<div class="row"><span>Doki</span><b>' + st.docks + '</b></div>';
+    if(st.upgrading){
+      html += '<div class="row"><span>Rozbudowa</span><b><span id="stationUpgradeTime">' + Math.ceil(st.upgradeLeft) + '</span>s</b></div>';
+    } else if(st.level < 4){
+      const nextLvl = st.level + 1;
+      const cost = STATION_UPGRADE_COSTS[nextLvl];
+      html += '<button class="btn primary" onclick="startStationUpgradeFromView(' + planet.id + ')">🛰️ Rozbuduj do L' + nextLvl + ' (' + cost.c + '💰 ' + cost.m + '⛏️ ' + cost.cr + '👥, ' + cost.time + 's)</button>';
+    } else {
+      html += '<div class="small">Maksymalny poziom (L4)</div>';
+    }
+    html += '<div class="small" style="margin-top:6px">Handel (wkrótce): statki handlowe będą mogły dokować w wolnych dokach.</div>';
+
+    openPanel('infoPanel', html);
+  };
+
+  // === OPEN/CLOSE ===
+  window.openStationView = function(){
+    if(combat){ showToast('Nie w trakcie walki'); return; }
+    let planet = selectedPlanet;
+    if(!planet){
+      const fleet = getActiveFleet();
+      if(fleet && fleet.posPlanet !== undefined) planet = galaxy[fleet.posPlanet];
+    }
+    if(!planet){ showToast('Wybierz planetę'); return; }
+    const ov = getOv(planet);
+    if(!ov.station){ showToast('Brak stacji na ' + planet.name); return; }
+    selectedPlanet = planet;
+    stationViewActive = true;
+    view = 'fleet';
+    closeAllPanels();
+    openStationPanel(planet.id);
+    updateTopbar(true);
+  };
+
+  window.closeStationView = function(){
+    stationViewActive = false;
+    closeAllPanels();
+    view = 'fleet';
+    updateTopbar(true);
+  };
+
+  window.startStationUpgradeFromView = function(planetId){
+    startStationUpgrade(planetId);
+    requestAnimationFrame(() => openStationPanel(planetId));
+  };
+
+  // === TIMER REFRESH (no flicker) ===
+  setInterval(() => {
+    if(!stationViewActive) return;
+    if(!selectedPlanet) return;
+    const ov = getOv(selectedPlanet);
+    if(!ov.station || !ov.station.upgrading) return;
+    const span = document.getElementById('stationUpgradeTime');
+    if(span) span.textContent = Math.ceil(ov.station.upgradeLeft);
+  }, 500);
+
+  // === BUTTON ===
+  function addButton(){
+    const btnPlanet = document.getElementById('btnPlanet');
+    if(!btnPlanet){ setTimeout(addButton, 300); return; }
+    if(document.getElementById('btnStation')) return;
+    const btn = document.createElement('button');
+    btn.id = 'btnStation';
+    btn.className = 'btn';
+    btn.textContent = '🛰️ Stacja';
+    btn.onclick = () => openStationView();
+    btnPlanet.parentNode.insertBefore(btn, btnPlanet.nextSibling);
+  }
+  addButton();
+
+  console.log('[v22c-2] Station view loaded');
+})();
+/* ===== KONIEC v22c-2 ===== */
 </script>
 </body>
 </html>
