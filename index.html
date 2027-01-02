@@ -19336,6 +19336,73 @@ console.log('[v22c-1] Station redesign + build loaded — 16 station types + 4 b
   console.log('[v22c-2e] Station panel fix — STATION_UPGRADE_COSTS restored, no small X, docks at top, money refresh');
 })();
 /* ===== KONIEC v22c-2e ===== */
+  /* ===== START v22c-2f ===== */
+(function v22c2fFix(){
+  const fnNames = ['render', 'loop', 'tick', 'draw', 'gameLoop', 'frame'];
+  let _lastT = 0;
+  const wrapped = [];
+
+  function wrapFn(name){
+    if(typeof window[name] !== 'function') return false;
+    const _prev = window[name];
+    window[name] = function(t){
+      if(view === 'combat'){
+        const now = performance.now();
+        const dt = _lastT > 0 ? Math.min(0.1, (now - _lastT) / 1000) : 0.016;
+        _lastT = now;
+        if(typeof updateCombat === 'function'){
+          try { updateCombat(dt); } catch(e){ console.error('[v22c-2f] updateCombat error:', e); }
+        }
+        if(typeof drawCombat === 'function'){
+          try { drawCombat(now); } catch(e){ console.error('[v22c-2f] drawCombat error:', e); }
+        }
+        return;
+      }
+      _lastT = 0;
+      try {
+        _prev.apply(this, arguments);
+      } catch(e){
+        console.error('[v22c-2f] render error:', e);
+      }
+    };
+    return true;
+  }
+
+  for(const name of fnNames){
+    if(wrapFn(name)) wrapped.push(name);
+  }
+  console.log('[v22c-2f] wrapped:', wrapped.join(', '));
+
+  // Rage 恢复 z localStorage
+  setInterval(() => {
+    if(!state) return;
+    try {
+      const raw = localStorage.getItem('hegemony_v22b');
+      if(raw){
+        const data = JSON.parse(raw);
+        if(typeof data.rage === 'number' && data.rage > (state.hegemonyRage || 0)){
+          state.hegemonyRage = data.rage;
+        }
+        if(Array.isArray(data.sosList) && data.sosList.length > 0 && (!state.sosList || !state.sosList.length)){
+          state.sosList = data.sosList;
+        }
+      }
+    } catch(e){}
+  }, 500);
+
+  if(state){
+    try {
+      const raw = localStorage.getItem('hegemony_v22b');
+      if(raw){
+        const data = JSON.parse(raw);
+        if(typeof data.rage === 'number') state.hegemonyRage = data.rage;
+      }
+    } catch(e){}
+  }
+
+  console.log('[v22c-2f] rage + combat fix active');
+})();
+/* ===== KONIEC v22c-2f ===== */
 </script>
 </body>
 </html>
