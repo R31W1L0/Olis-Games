@@ -19190,6 +19190,152 @@ console.log('[v22c-1] Station redesign + build loaded — 16 station types + 4 b
   console.log('[v22c-2d] Station view fix loaded — view=station + DOM ✕ + auto-close + money fix');
 })();
 /* ===== KONIEC v22c-2d ===== */
+  /* ===== START v22c-2e ===== */
+(function v22c2eFix(){
+  window.STATION_STATS = {
+    1: { hp: 8000, shield: 2000, guns: 4, docks: 2, baseSize: 0, len: 300, wid: 300 },
+    2: { hp: 20000, shield: 5000, guns: 6, docks: 3, baseSize: 1, len: 420, wid: 420 },
+    3: { hp: 70000, shield: 16000, guns: 8, docks: 6, baseSize: 2, len: 560, wid: 560 },
+    4: { hp: 150000, shield: 35000, guns: 12, docks: 8, baseSize: 3, len: 700, wid: 700 }
+  };
+  window.STATION_UPGRADE_COSTS = {
+    2: { c: 15000, m: 4000, cr: 80, time: 60 },
+    3: { c: 40000, m: 10000, cr: 200, time: 120 },
+    4: { c: 120000, m: 30000, cr: 600, time: 240 }
+  };
+
+  window.openStationPanel = function(planetId){
+    const planet = galaxy[planetId];
+    if(!planet) return;
+    const ov = getOv(planet);
+    const st = ov.station;
+    if(!st) return;
+    const stType = SHIP_TYPES['station_' + st.archetype + '_' + st.level];
+    if(!stType) return;
+
+    let html = '<div class="title">🛰️ ' + planet.name + ' — Stacja</div>';
+    html += '<div class="small">' + st.archetype + ' • Poziom ' + st.level + '/4</div>';
+    html += '<div class="row"><span>HP</span><b>' + stType.hp + '</b></div>';
+    html += '<div class="row"><span>Tarcza</span><b>' + stType.shield + '</b></div>';
+    html += '<div class="row"><span>Działa</span><b>' + stType.turrets + '</b></div>';
+    html += '<div class="row"><span>Doki</span><b>' + st.docks + '</b></div>';
+
+    if(st.upgrading){
+      html += '<div class="row"><span>Rozbudowa</span><b><span id="stationUpgradeTime">' + Math.ceil(st.upgradeLeft) + '</span>s</b></div>';
+    } else if(st.level < 4){
+      const nextLvl = st.level + 1;
+      const cost = window.STATION_UPGRADE_COSTS[nextLvl];
+      if(cost){
+        const canAfford = state.credits >= cost.c && state.materials >= cost.m && state.crew >= cost.cr;
+        const cls = canAfford ? 'btn primary' : 'btn';
+        html += '<button class="' + cls + '" onclick="startStationUpgradeFromView(' + planet.id + ')">🛰️ Rozbuduj do L' + nextLvl + ' (' + cost.c + '💰 ' + cost.m + '⛏️ ' + cost.cr + '👥, ' + cost.time + 's)</button>';
+        if(!canAfford){
+          html += '<div class="small" style="color:#ef4444">Brakuje: ' + Math.max(0, cost.c - state.credits) + '💰 ' + Math.max(0, cost.m - state.materials) + '⛏️ ' + Math.max(0, cost.cr - state.crew) + '👥</div>';
+        }
+      }
+    } else {
+      html += '<div class="small">Maksymalny poziom (L4)</div>';
+    }
+    html += '<div class="small" style="margin-top:6px;color:#94a3b8">✕ w prawym górnym rogu (czerwony) zamyka widok stacji.</div>';
+    openPanel('infoPanel', html);
+  };
+
+  setInterval(() => {
+    if(view !== 'station') return;
+    if(!selectedPlanet) return;
+    const ov = getOv(selectedPlanet);
+    if(!ov || !ov.station) return;
+    const infoPanel = document.getElementById('infoPanel');
+    if(infoPanel && infoPanel.style.display === 'flex') return;
+    const planetPanel = document.getElementById('planetPanel');
+    if(planetPanel && planetPanel.style.display === 'flex') return;
+    const fleetPanel = document.getElementById('fleetPanel');
+    if(fleetPanel && fleetPanel.style.display === 'flex') return;
+    window.openStationPanel(selectedPlanet.id);
+  }, 300);
+
+  window.drawStationViewFixed = function(t){
+    try {
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#03050c';
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.globalAlpha = 0.32;
+      for(const st of starsBg){
+        const x = ((st.x + 3000) % 6000 + 6000) % 6000 / 6000 * W;
+        const y = ((st.y + 3000) % 6000 + 6000) % 6000 / 6000 * H;
+        ctx.fillStyle = st.c;
+        ctx.fillRect(x, y, st.s, st.s);
+      }
+      ctx.globalAlpha = 1;
+
+      const planet = selectedPlanet || galaxy[0];
+      if(!planet) return;
+      const ov = getOv(planet);
+      const st = ov.station;
+      if(!st) return;
+      const stType = SHIP_TYPES['station_' + st.archetype + '_' + st.level];
+      if(!stType || !stType.design) return;
+
+      const cx = W / 2;
+      const cy = H * 0.42;
+      const stationSize = Math.min(W * 0.6, H * 0.42);
+      const stationScale = stationSize / (stType.len || 300);
+
+      const fakeStation = {
+        type: 'station_' + st.archetype + '_' + st.level,
+        side: 'player', angle: 0,
+        hp: stType.hp, maxHp: stType.hp,
+        shield: stType.shield, maxShield: stType.shield,
+        gunAngles: new Array(stType.design.guns.length).fill(0),
+        gunCds: new Array(stType.design.guns.length).fill(0),
+        gunRecoil: new Array(stType.design.guns.length).fill(0),
+        uid: 999999, name: 'Station'
+      };
+      drawShip(ctx, fakeStation, cx, cy, 0, stationScale, t, { showShield: true });
+
+      ctx.fillStyle = '#38bdf8';
+      ctx.font = 'bold 16px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('🛰️ ' + planet.name + ' — Stacja ' + st.archetype + ' (L' + st.level + ')', W / 2, 80);
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '11px sans-serif';
+      ctx.fillText('HP: ' + stType.hp + ' • Tarcza: ' + stType.shield + ' • Działa: ' + stType.turrets + ' • Doki: ' + st.docks, W / 2, 102);
+
+      const dockCount = st.docks;
+      if(dockCount > 0){
+        const dockW = 70, dockH = 42, dockGap = 8;
+        const totalW = dockCount * dockW + (dockCount - 1) * dockGap;
+        const startX = (W - totalW) / 2;
+        const dockY = 118;
+        for(let i = 0; i < dockCount; i++){
+          const x = startX + i * (dockW + dockGap);
+          ctx.fillStyle = 'rgba(251, 191, 36, 0.15)';
+          ctx.fillRect(x, dockY, dockW, dockH);
+          ctx.strokeStyle = '#fbbf24';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(x, dockY, dockW, dockH);
+          ctx.fillStyle = '#fbbf24';
+          ctx.font = 'bold 10px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('DOK ' + (i + 1), x + dockW / 2, dockY + 16);
+          ctx.fillStyle = '#94a3b8';
+          ctx.font = '9px sans-serif';
+          ctx.fillText('EMPTY', x + dockW / 2, dockY + 33);
+        }
+      }
+    } catch(e){
+      console.error('[v22c-2e] drawStationView error:', e);
+    }
+  };
+
+  setInterval(() => {
+    if(view === 'station'){ try { updateTopbar(true); } catch(e){} }
+  }, 1000);
+
+  console.log('[v22c-2e] Station panel fix — STATION_UPGRADE_COSTS restored, no small X, docks at top, money refresh');
+})();
+/* ===== KONIEC v22c-2e ===== */
 </script>
 </body>
 </html>
